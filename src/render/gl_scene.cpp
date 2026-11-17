@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <numbers>
 
 namespace render {
 namespace {
@@ -672,7 +673,8 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
           const int seg = 32;
           const double r = double(p.radius);
           for (int i = 0; i < seg; ++i) {
-            const double a0 = 2 * M_PI * i / seg, a1 = 2 * M_PI * (i + 1) / seg;
+            const double a0 = 2 * std::numbers::pi * i / seg,
+                         a1 = 2 * std::numbers::pi * (i + 1) / seg;
             clip_point(cx, cy);
             clip_point(cx + r * px * std::cos(a0), cy + r * py * std::sin(a0));
             clip_point(cx + r * px * std::cos(a1), cy + r * py * std::sin(a1));

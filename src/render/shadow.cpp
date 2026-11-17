@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <numbers>
 
 namespace render {
 namespace {
@@ -121,7 +122,7 @@ M3 slerp(const M3& a, const M3& b, double t) {
 constexpr double kTurn = 28800.0;
 
 void sincos(double units, double& s, double& c) {
-  const double a = units * (2.0 * M_PI / kTurn);
+  const double a = units * (2.0 * std::numbers::pi / kTurn);
   s = std::sin(a);
   c = std::cos(a);
 }
