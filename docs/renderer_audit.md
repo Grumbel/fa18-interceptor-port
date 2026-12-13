@@ -70,8 +70,7 @@ on the reference disk.
   backend and SDL. Game-dependent map selection and model loading live in
   [scenery.cpp](../src/render/scenery.cpp), outside that target. The
   viewer uses a fixed daytime palette, forward cockpit projection and
-  land backdrop. Open-ocean selection, other view modes, full road widths,
-  animated model parts, effects,
+  land backdrop. Open-ocean selection, other view modes, animated model parts, effects,
   cockpit and HUD are still missing. No fallback image is used.
 
 Run `tests/check_flight_view.sh ORIGINAL.adf [build-directory]` to compare
@@ -150,10 +149,14 @@ replacement step saves no original scene traversal.
 
 Ground patches and roads draw before airfield pavement and markings.
 Distant models use map units directly. Their six-byte headers have no
-scale field. The disk supplies road lines but many associated quads
-have coincident vertices. These roads remain single-pixel lines until
-the surface widths can be recovered.
- Types 32 and 33 use independently placed
+scale field. The original startup routine at $397e8 generates 40
+road sections from the endpoint pairs in the 26 road models. The
+exporter reconstructs the fixed-point length estimate and the two
+skewed offsets, then completes each parallelogram. All 120 generated
+vertex pairs matched the initialized game memory at frame 2230 of
+`aero_all`. The renderer draws pen-12 surfaces and pen-7 lines.
+
+Types 32 and 33 use independently placed
 suspension spans. Types 34–38 form eight sections on either side of a
 type 70 hill. The near and far A maps agree exactly on all eight origins.
 Their nearest models provide pen-12 deck quads, with two quads for the

@@ -6,11 +6,54 @@
 #include "native/world.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <set>
 #include <tuple>
 
 namespace render {
+
+namespace {
+
+// Startup $397e8 fills three empty vertices per segment. The distant
+// draw list also exposes each endpoint pair as a pen-7 line.
+void build_roads(mesh_viewer::Lod& lod) {
+  using mesh_viewer::Prim;
+  std::vector<Prim> surfaces;
+  for (const auto& line : lod.prims) {
+    if (line.kind != Prim::Line || line.colour != 7 || line.v.size() != 2) continue;
+    const auto a = line.v[0], b = line.v[1];
+    const int dx = b.x - a.x, dz = b.z - a.z;
+    const int major = std::max(std::abs(dx), std::abs(dz));
+    if (!major) continue;
+
+    // $308cc with zero vertical component. Recreate the rounded Q14
+    // length table at $30930 and the scale precision chosen by $39cb6.
+    const int ratio = 256 * std::min(std::abs(dx), std::abs(dz)) / major;
+    const int length = major * int(std::lround(64 * std::hypot(256, ratio))) >> 14;
+    int numerator = 46, shift = 8;
+    while (numerator <= length) {
+      numerator *= 4;
+      shift += 2;
+    }
+    const int scale = numerator * 256 / length;
+    const int x = dx * scale >> shift, z = dz * scale >> shift;
+    // The skew extends each end past the centreline to overlap joins.
+    const int ux = (-88*x + 241*z) >> 8, uz = (-241*x - 88*z) >> 8;
+    const int vx = (-88*x - 241*z) >> 8, vz = (241*x - 88*z) >> 8;
+    surfaces.push_back({Prim::Poly, 8, 8, 0,
+                        {{a.x + ux, 0, a.z + uz}, {a.x + vx, 0, a.z + vz},
+                         {b.x - ux, 0, b.z - uz}, {b.x - vx, 0, b.z - vz}}});
+  }
+  auto next = surfaces.begin();
+  for (auto& p : lod.prims) {
+    if (next != surfaces.end() && p.kind == Prim::Poly && p.mask == 8 &&
+        std::all_of(p.v.begin(), p.v.end(), [](const auto& v) { return !v.x && !v.z; }))
+      p = std::move(*next++);
+  }
+}
+
+}  // namespace
 
 bool GlScene::load_scenery(const std::string& path, const std::vector<uint8_t>& exe,
                             const world::World* map, bool include_buildings, bool haze,
@@ -62,6 +105,9 @@ bool GlScene::load_scenery(const std::string& path, const std::vector<uint8_t>& 
   std::vector<mesh_viewer::Model> models;
   if (std::any_of(placements.begin(), placements.end(), [](const Placement& b) { return b.type != 0; }))
     models = mesh_viewer::load_models(exe);
+  for (auto& model : models)
+    if (!model.lods.empty() && layer_for(model.types.front()) == Layer::Road)
+      build_roads(model.lods.front());
   return set_scenery(std::move(placements), mapped, models, haze, err);
 }
 

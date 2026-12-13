@@ -16,9 +16,16 @@ test "$(grep -c '^mesh -' "$tmp/map")" = 16
 test "$(grep -c '^place ' "$tmp/map")" = 496
 # The distant road header ends before X. Its first vertex must not
 # affect scale, and coincident scratch vertices contribute no geometry.
-grep -A3 '^mesh 93 ' "$tmp/map" >"$tmp/road"
+grep -A10 '^mesh 93 ' "$tmp/map" >"$tmp/road"
 diff -u "$tmp/road" - <<'EOF'
-mesh 93 1
+mesh 93 2
+T 12 6
+-2107648 0 -1566976
+2092544 0 2108160
+2107648 0 2091264
+2107648 0 2091264
+-2092544 0 -1583872
+-2107648 0 -1566976
 L 7 2
 2097152 0 2097152
 -2097152 0 -1572864
@@ -106,11 +113,28 @@ root = Path(sys.argv[1])
 # of supports (16 piers plus four longitudinal lines).
 with (root / 'map').open() as source:
     deck = {}
+    roads = 0
     for line in source:
         if not line.startswith('mesh '):
             continue
         _, model, batches = line.split()
         t = int(model)
+        if t in (89, 90) or 93 <= t <= 116:
+            for _ in range(int(batches)):
+                kind, pen, count = next(source).split()
+                verts = [tuple(map(int, next(source).split())) for _ in range(int(count))]
+                if kind == 'T':
+                    assert pen == '12' and len(verts) % 6 == 0
+                    for i in range(0, len(verts), 6):
+                        corners = set(verts[i:i+6])
+                        assert len(corners) == 4
+                        if t == 89 and (2768*256, 0, 3176*256) in corners:
+                            continue  # square next to the first road
+                        width = min(((x-u)**2 + (z-v)**2)**0.5 / 256
+                                    for x,_,z in corners for u,_,v in corners if (x,z) != (u,v))
+                        assert 82 < width < 91, (t, width)
+                        roads += 1
+            continue
         if not 32 <= t <= 41:
             continue
         assert int(batches) <= 7, (t, batches)
@@ -125,6 +149,7 @@ with (root / 'map').open() as source:
                 next(source)
         if t == 39:
             assert lines == 40
+    assert roads == 40, roads
     assert [deck[t] for t in range(32, 42)] == [12, 12, 6, 12, 6, 6, 6, 12, 6, 12], deck
 
 def view(time):
