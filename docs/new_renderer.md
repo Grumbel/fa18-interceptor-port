@@ -5,7 +5,56 @@ rate, widescreen, with the game itself unchanged (same RAM hashes as
 `--renderer original`).  Code: `src/render/`, host side in `src/main.cpp`
 (`present_new`).  Test: `tests/check_new_renderer.sh ORIGINAL.adf`.
 
-## Why the game's own code draws the scene
+## Where the scene comes from
+
+    ./build/fa18 --renderer new --haze ORIGINAL.adf
+    ./build/fa18 --vr --haze --buildings examples/skyline.buildings ORIGINAL.adf
+
+| Scene element | Selection and geometry | Drawing |
+|---|---|---|
+| Mapped buildings and towers | World maps and decoded static meshes | Independent GL depth pass, optional haze |
+| Added placements | Text file, boxes or decoded meshes | Same depth pass |
+| Sky, sea and land backdrop | Camera and decoded water tiles | GL stencil and palette |
+| Runways, bridges, hills and remaining scenery | Game section scripts and model handlers, with precision correction where matched | Captured primitives in painter order |
+| Aircraft, ships, effects and ground dots | Game state and original drawing routines on the shadow machine | Captured primitives in painter order |
+| HUD and instrument panel | Original 2D routines on the shadow machine | Textures, split by depth in VR |
+
+### Mapped scenery
+
+The [map format](world_format.md) gives absolute positions. The original
+selection step runs scripts based on cell and heading and limits output
+lists to 70 entries. Widening the projection only helps objects that
+reach the draw stage. In particular a headset can look behind the pilot
+while the script still selects objects ahead.
+
+At startup the new renderer reads all three maps after any `--world`
+edits. It takes types 45–48, 73–74, 86–87 and 91–92, deduplicating
+identical type and coordinate triples. The reference disk supplies
+356 such placements across nine types out of 512 map entries across
+95 types. These counts describe placements, not rendering coverage.
+The same small buildings repeat widely. The renderer uses their nearest
+decoded detail level, a horizontal 20 km range and GL clipping for the
+actual window or eye. The shadow still executes their handlers. The
+renderer drops their tagged primitives before both painter and depth
+passes to avoid duplicate surfaces.
+
+Use `--original-buildings` to restore game selection and drawing for
+mapped buildings. This also happens with `--native off`, which lacks
+the native object observer, or if world decoding fails. Explicit
+`--buildings` placements remain independent. Independent buildings
+require a 24-bit depth buffer.
+
+`--haze` affects only independent buildings. The shader interpolates
+eye-relative world coordinates in kilometres, then blends the palette
+colour toward a lightened sky pen with transmission exp(−distance / 4).
+This is an artistic visibility setting. Stencil bit 4 marks the resulting
+RGB samples so the four-bit palette resolve leaves them alone.
+
+Run `tests/check_mapped_scenery.sh ORIGINAL.adf` for the widescreen edge,
+distance tint, and both eyes when looking 120 degrees left. The test
+compares edited map and explicit placements over eight frames.
+
+## Why the remaining scene uses the game code
 
 The earlier attempt (`state_scene`, removed) drew decoded models with a
 depth buffer.  That cannot be faithful:
@@ -22,7 +71,7 @@ depth buffer.  That cannot be faithful:
   ground-layer passes over the object list (`$2fa6c`, `$2fa7e`; named
   `start_text_stream_*` in flow.cpp, which is wrong).
 
-So the scene is produced by the original code, run on a copy.
+The shadow machine preserves these decisions for the remaining objects.
 
 ## Shadow machine (`shadow.{hpp,cpp}`)
 
@@ -39,7 +88,7 @@ every presented picture:
 2. runs `$4217c`, then replaces `$5aed0` by the exact, interpolated camera
    rotation (float versions of `$42bbe` / `$42b6e`, slerp), row-scaled and
    rounded like the original's; row 0 is divided by `widen` so the
-   original's own culling covers a wide picture;
+   matrix-based culling covers a wide picture within the selected lists;
 3. runs `$2f4a6` and replaces the camera position (`$5ad5a..`, `$5ad6a..`,
    `$5ad70`, `$5ad74..`) by the interpolated one;
 4. runs `$39a54`, `$2f7b8`, `$39b06`, `$39dd0`, `$42f48`, `$3f284` (the
@@ -95,7 +144,7 @@ flags consumed before `$4217c`).
 
 ## Renderer (`gl_scene.{hpp,cpp}`)
 
-- Painter's order as captured, no depth buffer, clip z constant: no near
+- The captured painter pass has depth testing disabled and constant clip z. No near
   or far plane, nothing disappears close up.
 - The stencil buffer holds the palette index (bit n = bitplane n).  A
   plane operation is stencil REPLACE under a write mask, an inversion

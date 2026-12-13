@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+namespace world { struct World; }
 namespace terrain { struct Terrain; }
 
 namespace render {
@@ -31,7 +32,8 @@ class GlScene {
   ~GlScene();
   // The context must be current and have a stencil buffer of 8 bits.
   bool init(GetProc proc, std::string& err);
-  bool load_buildings(const std::string& path, const std::vector<uint8_t>& exe, std::string& err);
+  bool load_buildings(const std::string& path, const std::vector<uint8_t>& exe,
+                      const world::World* map, bool haze, std::string& err);
   bool has_buildings() const;
   void set_terrain(const terrain::Terrain& t);
 

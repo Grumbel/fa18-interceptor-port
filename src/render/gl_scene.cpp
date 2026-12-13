@@ -1,6 +1,7 @@
 #include "render/gl_scene.hpp"
 
 #include "native/terrain.hpp"
+#include "native/world.hpp"
 #include "native/mesh_viewer.hpp"
 #include "render/buildings.hpp"
 
@@ -11,6 +12,8 @@
 #include <cstring>
 #include <numbers>
 #include <map>
+#include <set>
+#include <tuple>
 
 namespace render {
 namespace {
@@ -172,9 +175,16 @@ attribute vec3 a_pos;
 uniform mat3 u_m;
 uniform vec3 u_off;
 uniform float u_near;
+uniform float u_km;
+#ifdef GL_ES
+varying mediump vec3 v_km;
+#else
+varying vec3 v_km;
+#endif
 uniform mat3 u_clip;
 void main() {
   vec3 c = u_clip * (u_m * (a_pos + u_off));
+  v_km = a_pos * u_km;
   gl_PointSize = 1.0;
   // Infinite far projection only for the metric depth pass.
   gl_Position = vec4(c.xy, u_near > 0.0 ? c.z - 2.0 * u_near : 0.0, c.z);
@@ -186,7 +196,12 @@ const char* kSceneFragment = R"(
 precision mediump float;
 #endif
 uniform vec4 u_colour;
-void main() { gl_FragColor = u_colour; }
+varying vec3 v_km;
+uniform vec3 u_air;
+void main() {
+  float transmission = exp(-0.25 * length(v_km));
+  gl_FragColor = vec4(mix(u_air, u_colour.rgb, transmission), u_colour.a);
+}
 )";
 
 const char* kImageVertex = R"(
@@ -341,7 +356,9 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod) {
 
 struct GlScene::Impl {
   GL gl{};
-  GLint u_near = -1;
+  GLint u_near = -1, u_km = -1, u_air = -1;
+  bool haze = false;
+  std::array<bool, 128> mapped{};
   std::vector<Building> buildings;
   std::map<int, StaticMesh> meshes;
   std::vector<float> occluders;
@@ -463,9 +480,35 @@ struct GlScene::Impl {
 GlScene::GlScene() : p_(std::make_unique<Impl>()) {}
 GlScene::~GlScene() = default;
 
-bool GlScene::load_buildings(const std::string& path, const std::vector<uint8_t>& exe, std::string& err) {
+bool GlScene::load_buildings(const std::string& path, const std::vector<uint8_t>& exe,
+                             const world::World* map, bool haze, std::string& err) {
   std::vector<Building> buildings;
-  if (!render::load_buildings(path, buildings, err)) return false;
+  if (!path.empty() && !render::load_buildings(path, buildings, err)) return false;
+  std::array<bool, 128> mapped{};
+  if (map) {
+    // Opaque towers and buildings with a static near mesh. Their
+    // placements are independent of the heading and section scripts.
+    std::set<std::tuple<int, int32_t, int32_t>> seen;
+    for (int i = 0; i < world::kMaps; ++i) {
+      for (const auto& cell : map->maps[i].cells) {
+        for (const auto& obj : cell.objects) {
+          const int t = obj.type;
+          if (!((t >= 45 && t <= 48) || t == 73 || t == 74 || t == 86 || t == 87 ||
+                t == 91 || t == 92)) continue;
+          int32_t x, z;
+          world::object_units(world::MapId(i), cell, obj, x, z);
+          if (!seen.emplace(t, x, z).second) continue;
+          Building b{};
+          b.type = t;
+          b.x = x;
+          b.z = z;
+          buildings.push_back(b);
+          mapped[size_t(t)] = true;
+        }
+      }
+    }
+    std::fprintf(stderr, "scenery: %zu mapped buildings, haze %s\n", seen.size(), haze ? "on" : "off");
+  }
   std::map<int, StaticMesh> meshes;
   std::vector<mesh_viewer::Model> models;
   for (const Building& b : buildings) {
@@ -481,6 +524,8 @@ bool GlScene::load_buildings(const std::string& path, const std::vector<uint8_t>
       return false;
     }
   }
+  p_->mapped = mapped;
+  p_->haze = haze;
   p_->buildings = std::move(buildings);
   p_->meshes = std::move(meshes);
   return true;
@@ -543,6 +588,8 @@ bool GlScene::init(GetProc proc, std::string& err) {
   s.image_prog = s.scene_prog ? s.link(kImageVertex, kImageFragment, true, err) : 0;
   if (!s.scene_prog || !s.image_prog) return false;
   s.u_m = s.gl.GetUniformLocation(s.scene_prog, "u_m");
+  s.u_km = s.gl.GetUniformLocation(s.scene_prog, "u_km");
+  s.u_air = s.gl.GetUniformLocation(s.scene_prog, "u_air");
   s.u_near = s.gl.GetUniformLocation(s.scene_prog, "u_near");
   s.u_off = s.gl.GetUniformLocation(s.scene_prog, "u_off");
   s.u_clip = s.gl.GetUniformLocation(s.scene_prog, "u_clip");
@@ -753,6 +800,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   std::vector<std::pair<double, double>> flat;
   std::vector<int> tris;
   for (const Prim& p : f.prims) {
+    if (p.object_type < mapped.size() && mapped[p.object_type]) continue;
     const size_t start = s.buf.size();
     v.clear();
     for (int i = 0; i < p.count; ++i) v.push_back(xform(f.refine, f.verts[p.first + size_t(i)]));
@@ -925,7 +973,27 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     gl.DrawArrays(GL_TRIANGLES, original_first, GLsizei(occluders.size() / 3));
     gl.Enable(GL_STENCIL_TEST);
     gl.UniformMatrix3fv(s.u_m, 1, 0, cam);
-    for (const Batch& face : faces) apply(face);
+    if (haze) {
+      // Write fogged RGB directly. Bit 4 protects these samples from
+      // the four-bit palette resolve, including at multisampled edges.
+      gl.ColorMask(1, 1, 1, 1);
+      gl.StencilMask(16);
+      gl.StencilFunc(GL_ALWAYS, 16, 16);
+      gl.StencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+      gl.Uniform1f(u_km, 1.f / (1000.f * kUnitsPerMetre));
+      const uint32_t sky = palette[5];
+      auto air = [&](int shift) { return 0.6f * float((sky >> shift) & 255) / 255.f + 0.4f; };
+      gl.Uniform3f(u_air, air(16), air(8), air(0));
+      for (const Batch& face : faces) {
+        const uint32_t c = palette[face.op.set];
+        gl.Uniform4f(u_colour, float((c >> 16) & 255) / 255.f, float((c >> 8) & 255) / 255.f,
+                     float(c & 255) / 255.f, 1.f);
+        gl.DrawArrays(face.mode, face.first, face.count);
+      }
+      gl.Uniform1f(u_km, 0);
+    } else {
+      for (const Batch& face : faces) apply(face);
+    }
     gl.UniformMatrix3fv(s.u_m, 1, 0, ident);
     gl.Uniform1f(u_near, 0);
     gl.Disable(GL_DEPTH_TEST);
@@ -946,7 +1014,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   gl.UniformMatrix3fv(s.u_clip, 1, 0, flip);
   for (int i = 0; i < 16; ++i) {
     const uint32_t c = palette[i];
-    gl.StencilFunc(GL_EQUAL, i, 0x0F);
+    gl.StencilFunc(GL_EQUAL, i, 0x1F);
     gl.Uniform4f(s.u_colour, float((c >> 16) & 255) / 255.f, float((c >> 8) & 255) / 255.f,
                  float(c & 255) / 255.f, 1.f);
     gl.DrawArrays(GL_TRIANGLES, 0, 6);

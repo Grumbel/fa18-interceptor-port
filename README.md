@@ -16,6 +16,14 @@ training, qualification, missions and the flight log (saved to disk).
 
 ## OpenGL renderer status
 
+`--renderer new` and `--vr` draw buildings and towers directly from the
+world maps and models on your disk. Try `--haze` to see atmospheric
+perspective on those objects, or `--original-buildings` to compare the
+game's object selection. Add placements with
+`--buildings examples/skyline.buildings`. See the
+[new renderer notes](docs/new_renderer.md) for what still uses the
+original scene code and how to extend the scenery.
+
 `--gl-direct` is an experimental GPU presentation path. It renders captured
 3D geometry in OpenGL and reconstructs parts of the cockpit and HUD, while
 other screens and incomplete instrument updates still use the original
