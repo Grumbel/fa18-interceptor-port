@@ -24,6 +24,9 @@ run() {
   grep -q 'frame 4000 ' "$tmp/$name.hash"
 }
 
+run captured --original-scenery
+run fogged --original-scenery --haze
+cmp "$tmp/captured.hash" "$tmp/fogged.hash"
 run clear --world "$tmp/side.world"
 run haze --world "$tmp/side.world" --haze
 run placed --buildings "$tmp/side.buildings" --haze
@@ -76,14 +79,18 @@ for name, pen in [('map32', bytes((136,0,0))), ('map70', bytes((0,51,0)))]:
 for i in range(4000, 4008):
     clear, haze, original, turned, mist = (image(n, i) for n in
         ('clear', 'haze', 'original', 'turned', 'mist'))
-    # Same grey pen. The more distant tower should pick up more blue.
+    # Same grey pen. The more distant tower should fade further toward sky red.
     assert clear(.94,.41) == clear(.147,.38) != clear(.1,.1)
-    assert clear(.94,.41)[2] < haze(.94,.41)[2] < haze(.147,.38)[2]
+    assert clear(.94,.41)[0] > haze(.94,.41)[0] > haze(.147,.38)[0]
     # Threshold paint is brighter than adjoining pavement.
     assert clear(.42,.52)[0] > clear(.5,.54)[0]
-    # Pavement now receives haze. The surrounding grass, sky and panel do not.
+    # Ground contrast falls with distance on both sides of the pavement.
+    assert clear(.12,.54)[2] < haze(.12,.54)[2] < haze(.12,.46)[2]
+    # The original tower extends above the horizon, outside the ground pass.
+    captured, fogged = image('captured', i), image('fogged', i)
+    assert captured(.147,.38)[0] > fogged(.147,.38)[0] > captured(.1,.1)[0]
     assert clear(.5,.54)[2] < haze(.5,.54)[2]
-    for x,y in [(.5,.2), (.12,.54), (.5,.9)]:
+    for x,y in [(.5,.2), (.5,.9)]:
         assert clear(x,y) == haze(x,y)
     for x in (.255, .755):
         assert original(x,.48) == original(x,.3)

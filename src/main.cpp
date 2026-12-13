@@ -1604,7 +1604,7 @@ public:
       SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
       SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, es ? 0 : 1);
       SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-      SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, gls.has_scenery() ? 24 : 0);
+      SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, gls.needs_depth() ? 24 : 0);
       SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
       SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples > 1 ? 1 : 0);
       SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples > 1 ? samples : 0);
@@ -2334,7 +2334,7 @@ void usage() {
           "  --protection     keep the original codewheel check\n"
           "  --grab           grab mouse at startup (F12 toggles)\n"
           "  --no-grab        do not grab mouse (default)\n"
-          "  --haze           atmospheric haze on independent scenery\n"
+          "  --haze           distance haze on scenery and ground\n"
           "  --original-scenery  use game-selected scenery in the new renderer\n"
           "  --original-buildings  use game-selected buildings in the new renderer\n"
           "  --buildings FILE add scenery placements to the new renderer\n"
@@ -2774,15 +2774,11 @@ int main(int argc, char** argv) {
       fprintf(stderr, "scenery: %s, using game-selected scenery\n", err.c_str());
       mapped = false;
     }
-    if ((mapped || !buildings_path.empty()) &&
+    if ((mapped || haze || !buildings_path.empty()) &&
         !host.gls.load_scenery(buildings_path, machine.disk_read("F-18 Interceptor"),
                                 mapped ? &map : nullptr, !original_buildings, haze, err)) {
       fprintf(stderr, "%s\n", err.c_str());
       return 1;
-    }
-    if (haze && !host.gls.has_scenery()) {
-      fprintf(stderr, "--haze needs mapped or added scenery\n");
-      return 2;
     }
   }
   host.machine = &machine;

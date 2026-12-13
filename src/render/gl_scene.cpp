@@ -37,6 +37,7 @@ enum : GLenum {
   GL_TRIANGLES = 0x0004,
   GL_ONE = 1,
   GL_ONE_MINUS_SRC_ALPHA = 0x0303,
+  GL_LESS = 0x0201,
   GL_EQUAL = 0x0202,
   GL_ALWAYS = 0x0207,
   GL_BLEND = 0x0BE2,
@@ -91,6 +92,7 @@ struct GL {
   void (FA18_GLAPI* Clear)(GLbitfield);
   void (FA18_GLAPI* ColorMask)(GLboolean, GLboolean, GLboolean, GLboolean);
   void (FA18_GLAPI* Uniform1f)(GLint, GLfloat);
+  void (FA18_GLAPI* DepthFunc)(GLenum);
   void (FA18_GLAPI* DepthMask)(GLboolean);
   void (FA18_GLAPI* StencilFunc)(GLenum, GLint, GLuint);
   void (FA18_GLAPI* StencilOp)(GLenum, GLenum, GLenum);
@@ -143,7 +145,7 @@ bool load_gl(GetProc p, GL& gl, std::string& err) {
   std::string m;
 #define L(n) load(p, gl.n, "gl" #n, m)
   L(Viewport); L(Scissor); L(Enable); L(Disable); L(ClearColor); L(ClearStencil); L(Clear);
-  L(ColorMask); L(DepthMask); L(Uniform1f); L(StencilFunc); L(StencilOp); L(StencilMask); L(BlendFunc);
+  L(ColorMask); L(DepthMask); L(DepthFunc); L(Uniform1f); L(StencilFunc); L(StencilOp); L(StencilMask); L(BlendFunc);
   L(CreateShader); L(ShaderSource); L(CompileShader); L(GetShaderiv); L(GetShaderInfoLog);
   L(CreateProgram); L(AttachShader); L(BindAttribLocation); L(LinkProgram); L(GetProgramiv);
   L(UseProgram); L(GetUniformLocation); L(Uniform1i); L(Uniform3f); L(Uniform4f);
@@ -175,7 +177,7 @@ attribute vec3 a_pos;
 uniform mat3 u_m;
 uniform vec3 u_off;
 uniform float u_near;
-uniform float u_km;
+uniform vec3 u_km;
 #ifdef GL_ES
 varying mediump vec3 v_km;
 #else
@@ -199,8 +201,10 @@ uniform vec4 u_colour;
 varying vec3 v_km;
 uniform vec3 u_air;
 void main() {
-  float transmission = exp(-0.25 * length(v_km));
-  gl_FragColor = vec4(mix(u_air, u_colour.rgb, transmission), u_colour.a);
+  float transmission = exp(-0.5 * length(v_km));
+  // Zero alpha requests a premultiplied fog layer over resolved colours.
+  gl_FragColor = u_colour.a == 0.0 ? vec4(u_air, 1.0) * (1.0 - transmission)
+                                  : vec4(mix(u_air, u_colour.rgb, transmission), 1.0);
 }
 )";
 
@@ -570,7 +574,7 @@ bool GlScene::load_scenery(const std::string& path, const std::vector<uint8_t>& 
   return true;
 }
 
-bool GlScene::has_scenery() const { return !p_->placements.empty(); }
+bool GlScene::needs_depth() const { return p_->haze || !p_->placements.empty(); }
 
 void GlScene::Impl::append_scenery(double x, double y, double z) {
   pavement.clear();
@@ -624,8 +628,8 @@ bool GlScene::init(GetProc proc, std::string& err) {
     return false;
   }
   s.gl.GetIntegerv(GL_DEPTH_BITS, &bits);
-  if (has_scenery() && bits < 24) {
-    err = "independent scenery requires a 24-bit depth buffer";
+  if (needs_depth() && bits < 24) {
+    err = "scenery and haze require a 24-bit depth buffer";
     return false;
   }
   s.scene_prog = s.link(kSceneVertex, kSceneFragment, false, err);
@@ -781,6 +785,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   s.buf.clear();
   s.batches.clear();
   occluders.clear();
+  const bool metric = haze || !placements.empty();
   const double widen = std::max(1e-3, double(f.widen)), heighten = std::max(1e-3, double(f.heighten));
   // one low-res pixel / row in the clip units of the original's projection
   // (the view is 320 * widen x 200 * heighten)
@@ -792,7 +797,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   auto clip_point = [&](double cx, double cy, double depth) {
     const double x = -cx - half, y = (cy - 0.105) / 0.9;
     s.push(x, y, 1.0);
-    if (!placements.empty() && depth > 0) {
+    if (metric && depth > 0) {
       occluders.push_back(float(x * depth));
       occluders.push_back(float(y * depth));
       occluders.push_back(float(depth));
@@ -861,7 +866,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
         triangulate(v, flat, tris);
         for (int i : tris) s.push(v[size_t(i)].x, v[size_t(i)].y, v[size_t(i)].z);
         // The polygon vertices already include the eye offset.
-        if (!placements.empty() && p.unit > 0)
+        if (metric && p.unit > 0)
           for (size_t i = start; i < s.buf.size(); ++i) occluders.push_back(s.buf[i] * p.unit);
         s.stats.triangles += int(tris.size() / 3);
         // The original's fill never loses a polygon: one or two pixels
@@ -950,8 +955,19 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   }
   append_scenery(f.camera.x + eye_world[0], f.camera.y + eye_world[1], f.camera.z + eye_world[2]);
   const GLint original_first = GLint(buf.size() / 3);
-  const bool draw_scenery = !pavement.empty() || !markings.empty() || !faces.empty();
+  const bool draw_scenery = haze || !pavement.empty() || !markings.empty() || !faces.empty();
   if (draw_scenery) buf.insert(buf.end(), occluders.begin(), occluders.end());
+
+  // Keep the palette quad in the same VBO for the subsequent haze pass.
+  const GLint quad_first = GLint(buf.size() / 3);
+  const double full[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
+  for (auto& q : full) push(-q[0], q[1], 1.0);
+  const GLint ground_first = GLint(buf.size() / 3);
+  if (haze) {
+    constexpr double extent = 100000 * kUnitsPerMetre;
+    for (auto& q : full) push(q[0] * extent, -f.camera.y - eye_world[1], q[1] * extent);
+  }
+  constexpr float km = 1.f / (1000.f * kUnitsPerMetre);
 
   // ---- draw ----
   gl.Viewport(target.x, target.y, target.w, target.h);
@@ -1022,9 +1038,9 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
       gl.StencilMask(16);
       gl.StencilFunc(GL_ALWAYS, 16, 16);
       gl.StencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-      gl.Uniform1f(u_km, 1.f / (1000.f * kUnitsPerMetre));
-      const uint32_t sky = palette[5];
-      auto air = [&](int shift) { return 0.6f * float((sky >> shift) & 255) / 255.f + 0.4f; };
+      gl.Uniform3f(u_km, km, km, km);
+      const uint32_t sky = palette[(f.backdrop & ~2) | 1];
+      auto air = [&](int shift) { return float((sky >> shift) & 255) / 255.f; };
       gl.Uniform3f(u_air, air(16), air(8), air(0));
     }
     auto draw = [&](const std::vector<Batch>& layer) {
@@ -1046,7 +1062,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     draw(markings);
     gl.DepthMask(1);
     draw(faces);
-    gl.Uniform1f(u_km, 0);
+    gl.Uniform3f(u_km, 0, 0, 0);
     gl.UniformMatrix3fv(s.u_m, 1, 0, ident);
     gl.Uniform1f(u_near, 0);
     gl.Disable(GL_DEPTH_TEST);
@@ -1057,12 +1073,6 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   gl.ColorMask(1, 1, 1, 1);
   gl.StencilMask(0);
   gl.StencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
-  s.buf.clear();
-  const double full[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
-  for (auto& q : full) s.push(-q[0], q[1], 1.0);
-  gl.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(s.buf.size() * sizeof(float)), s.buf.data(),
-                GL_STREAM_DRAW);
-  gl.VertexAttribPointer(0, 3, GL_FLOAT, 0, 0, nullptr);
   const float flip[9] = {-1, 0, 0, 0, 1, 0, 0, 0, 1};
   gl.UniformMatrix3fv(s.u_clip, 1, 0, flip);
   for (int i = 0; i < 16; ++i) {
@@ -1070,7 +1080,35 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     gl.StencilFunc(GL_EQUAL, i, 0x1F);
     gl.Uniform4f(s.u_colour, float((c >> 16) & 255) / 255.f, float((c >> 8) & 255) / 255.f,
                  float(c & 255) / 255.f, 1.f);
-    gl.DrawArrays(GL_TRIANGLES, 0, 6);
+    gl.DrawArrays(GL_TRIANGLES, quad_first, 6);
+  }
+  if (haze) {
+    // Reuse the depth seed to tint captured primitives after their palette
+    // operations. Claim each sample once, skipping already fogged scenery.
+    gl.Enable(GL_BLEND);
+    gl.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    gl.StencilMask(16);
+    gl.StencilFunc(GL_EQUAL, 0, 16);
+    gl.StencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
+    gl.Uniform4f(u_colour, 0, 0, 0, 0);
+    gl.UniformMatrix3fv(u_clip, 1, 0, target.clip);
+    gl.Uniform1f(u_near, 0.5f * kUnitsPerMetre * target.depth_scale);
+    // Undo projection scales to recover eye-relative distances in km.
+    gl.Uniform3f(u_km, float(km * widen / f.camera.scale[0]),
+                 float(km * heighten / f.camera.scale[1]), km / f.camera.scale[2]);
+    gl.Enable(GL_DEPTH_TEST);
+    gl.DepthFunc(GL_EQUAL);
+    gl.DrawArrays(GL_TRIANGLES, original_first, GLsizei(occluders.size() / 3));
+    gl.DepthFunc(GL_LESS);
+    gl.Disable(GL_DEPTH_TEST);
+
+    // Land and sea share a plane. Only uncovered samples receive its haze.
+    gl.UniformMatrix3fv(u_m, 1, 0, cam);
+    gl.Uniform3f(u_km, km, km, km);
+    gl.DrawArrays(GL_TRIANGLES, ground_first, 6);
+    gl.Uniform3f(u_km, 0, 0, 0);
+    gl.Uniform1f(u_near, 0);
+    gl.Disable(GL_BLEND);
   }
   gl.Disable(GL_STENCIL_TEST);
   gl.Disable(GL_SCISSOR_TEST);

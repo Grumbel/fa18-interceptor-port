@@ -34,7 +34,7 @@ class GlScene {
   bool init(GetProc proc, std::string& err);
   bool load_scenery(const std::string& path, const std::vector<uint8_t>& exe,
                       const world::World* map, bool include_buildings, bool haze, std::string& err);
-  bool has_scenery() const;
+  bool needs_depth() const;
   void set_terrain(const terrain::Terrain& t);
 
   // Where a picture with the original's 4:3 shape goes in a window, and the

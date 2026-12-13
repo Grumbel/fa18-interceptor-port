@@ -70,11 +70,17 @@ For a close view of both halves in free flight 1, use
 
     ./build/fa18 --renderer new --haze --buildings examples/bridge.buildings ORIGINAL.adf
 
-`--haze` affects independent scenery. The shader interpolates
-eye-relative world coordinates in kilometres, then blends the palette
-colour toward a lightened sky pen with transmission exp(−distance / 4).
-This is an artistic visibility setting. Stencil bit 4 marks the resulting
-RGB samples so the four-bit palette resolve leaves them alone.
+`--haze` fades distant surfaces toward the current sky colour with
+transmission exp(−distance in km / 2). At 2 km, 37% of the original
+contrast remains. It also works with `--original-scenery` and requires
+24 depth bits. The cockpit and HUD are drawn afterwards.
+
+Independent scenery writes fogged RGB and sets stencil bit 4. After the
+palette resolve, the renderer replays captured geometry at equal depth,
+undoing the projection scales to measure distance. Each covered sample
+gets a single layer of haze and sets the same bit. A sea-level plane
+supplies distance for remaining land and water samples. Geometry without
+a known scale can inherit the haze of the surface behind it.
 
 Run `tests/check_mapped_scenery.sh ORIGINAL.adf` for the widescreen edge,
 distance tint, bridge and hill placement, and both eyes when looking 120 degrees left. The test
