@@ -51,7 +51,8 @@ struct Prim {
   // World units per unit of this primitive's vertices; 0: not known, or a
   // direction only (the sun, screen-space fills): drawn at infinity.
   float unit = 0;
-  uint16_t object_type = 0;  // $5acac inside a captured model draw
+  static constexpr uint16_t untagged = UINT16_MAX;  // zero is a valid scenario slot
+  uint16_t object_type = untagged;  // $5acac inside a captured model draw
 };
 
 // World units (those of Camera) per metre: an altitude of 1024 units is

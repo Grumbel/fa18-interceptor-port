@@ -16,6 +16,10 @@ training, qualification, missions and the flight log (saved to disk).
 
 ## OpenGL renderer status
 
+Every flight frame currently requires the game’s scene code on a second
+machine. The [renderer audit](docs/renderer_audit.md) traces the remaining
+dependencies and measures how much captured geometry reaches OpenGL.
+
 `--renderer new` and `--vr` draw buildings, runways, hills and the
 two halves of the suspension bridge directly from the maps and models
 on your disk. Try `--haze` for atmospheric perspective or

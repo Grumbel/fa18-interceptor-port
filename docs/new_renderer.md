@@ -5,6 +5,9 @@ rate, widescreen, with the game itself unchanged (same RAM hashes as
 `--renderer original`).  Code: `src/render/`, host side in `src/main.cpp`
 (`present_new`).  Test: `tests/check_new_renderer.sh ORIGINAL.adf`.
 
+The [renderer audit](renderer_audit.md) measures the remaining dependence
+on original draw routines and defines a standalone playback test.
+
 ## Where the scene comes from
 
     ./build/fa18 --renderer new --haze ORIGINAL.adf

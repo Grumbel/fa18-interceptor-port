@@ -383,6 +383,8 @@ struct GlScene::Impl {
   GL gl{};
   GLint u_near = -1, u_km = -1, u_air = -1;
   bool haze = false;
+  const bool audit = std::getenv("FA18_SCENE_AUDIT") != nullptr;
+  size_t submitted_placements = 0;
   std::array<bool, 128> mapped{};
   std::vector<Placement> placements;
   std::map<int, StaticMesh> meshes;
@@ -577,6 +579,7 @@ bool GlScene::load_scenery(const std::string& path, const std::vector<uint8_t>& 
 bool GlScene::needs_depth() const { return p_->haze || !p_->placements.empty(); }
 
 void GlScene::Impl::append_scenery(double x, double y, double z) {
+  submitted_placements = 0;
   pavement.clear();
   markings.clear();
   faces.clear();
@@ -584,6 +587,7 @@ void GlScene::Impl::append_scenery(double x, double y, double z) {
     // Subtract in double precision before converting to GPU coordinates.
     const double dx = b.x * 256 - x, dz = b.z * 256 - z;
     if (std::hypot(dx, dz) > 20000 * kUnitsPerMetre) continue;
+    ++submitted_placements;
     const double c = std::cos(b.yaw), sn = std::sin(b.yaw);
     if (b.type) {
       const auto& mesh = meshes.at(b.type);
@@ -847,8 +851,18 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   std::vector<V3> v;
   std::vector<std::pair<double, double>> flat;
   std::vector<int> tris;
+  // Count scene inputs before clipping, including the ones behind the eye.
+  size_t replaced = 0, unscaled = 0;
+  std::map<uint16_t, size_t> retained;
   for (const Prim& p : f.prims) {
-    if (p.object_type < mapped.size() && mapped[p.object_type]) continue;
+    if (p.object_type < mapped.size() && mapped[p.object_type]) {
+      ++replaced;
+      continue;
+    }
+    if (audit) {
+      ++retained[p.object_type];
+      if (p.unit <= 0) ++unscaled;
+    }
     const size_t start = s.buf.size();
     v.clear();
     for (int i = 0; i < p.count; ++i) v.push_back(xform(f.refine, f.verts[p.first + size_t(i)]));
@@ -954,6 +968,17 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     s.push(h[i + 1][0], 0, h[i + 1][1]);
   }
   append_scenery(f.camera.x + eye_world[0], f.camera.y + eye_world[1], f.camera.z + eye_world[2]);
+  if (audit) {
+    std::fprintf(stderr, "scene-audit frame=%llu placements=%zu water_triangles=%d "
+                 "captured=%zu replaced=%zu retained=%zu unscaled=%zu tags=",
+                 static_cast<unsigned long long>(f.game_frame), submitted_placements,
+                 stats.water_triangles, f.prims.size(), replaced, f.prims.size() - replaced, unscaled);
+    for (auto [type, count] : retained) {
+      if (type == Prim::untagged) std::fprintf(stderr, " none:%zu", count);
+      else std::fprintf(stderr, " %u:%zu", unsigned(type), count);
+    }
+    std::fprintf(stderr, "\n");
+  }
   const GLint original_first = GLint(buf.size() / 3);
   const bool draw_scenery = haze || !pavement.empty() || !markings.empty() || !faces.empty();
   if (draw_scenery) buf.insert(buf.end(), occluders.begin(), occluders.end());
