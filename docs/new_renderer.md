@@ -68,8 +68,25 @@ against the captured words) is replaced by its unrounded transform; see
 code from a camera position in whole world units and plotted at whole
 pixels; they are captured before that (`Capture::ground_vertex`, hooks at
 `$3c390` and `$3c452`) and transformed again without rounding, with the
-fraction of the camera position (`$5ad5a`).  Derived vertices (runway markings, extrusions), shadows
-and effects keep the original's one-unit rounding.
+fraction of the camera position (`$5ad5a`).
+
+Runway markings and extrusions can be constructed after the vertex pool
+is transformed. At startup the renderer caches the mesh viewer's decoded
+static primitives by mesh header and draw stream. For each captured line
+or polygon, `Capture::static_shape` projects candidates with the same
+vertex count and order. The closest match must agree within five view
+units on every component. This allows for rounding accumulated by the
+original span and extrusion operations. The matched vertices use
+fractional model scale and translation, then the same camera correction
+as the rest of the scene. The original still chooses visibility, detail,
+plane operations and drawing order. Unmatched shapes fall back to the
+vertex pool and finally to the captured words.
+
+Set `FA18_POOL_ONLY=1` for the previous vertex-pool correction alone.
+`tests/check_runway_motion.sh ORIGINAL.adf` measures excess sideways
+travel of the centre stripe over 20 pictures of a straight runway roll
+and compares RAM histories. It omits the pitch input at frame 4400 so
+the camera stays level during the measurement.
 
 `FA18_SHADOW_VERIFY=1 fa18 --renderer original ...` compares the shadow at
 alpha 1 with what the game drew in the same frame (`FA18_SHADOW_DUMP=1`
@@ -113,7 +130,7 @@ Environment switches: `FA18_NO_INTERPOLATION`, `FA18_SHADOW_ALPHA=x`
 - Pause and everything outside the 3D view is the game's 320x200 screen.
 - Cockpit and HUD are the original's pixels (drawn per picture, so they
   move smoothly); a vector HUD and a 3D cockpit come next.
-- Derived vertices are not snapped (see above).
+- Unmatched derived vertices, shadows and effects can still move in fixed-point steps.
 - `$42f48` / `$3f284` run on the shadow only for their plane masks; about
   a third of the shadow's time.
 - Not yet tried on a real display by the author: vsync pacing at 120/144

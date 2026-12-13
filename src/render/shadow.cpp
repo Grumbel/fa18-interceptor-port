@@ -2,6 +2,7 @@
 
 #include "native/gl_renderer.hpp"
 #include "native/globals.hpp"
+#include "native/mesh_viewer.hpp"
 #include "native/orig.hpp"
 #include "native/terrain.hpp"
 #include "native/vars.hpp"
@@ -217,6 +218,11 @@ struct Capture {
   // fixed-point unit of the view-space words, see stage_unit().
   enum class Stage { None, Body, Distant } stage = Stage::None;
   uint32_t stage_fp = 0;
+  // The viewer also decodes geometry constructed by polygon handlers
+  // (notably the runway stripes), absent from the source vertex pool.
+  using Key = std::pair<uint32_t, uint32_t>;
+  std::map<Key, std::vector<mesh_viewer::Prim>> static_prims;
+  const std::vector<mesh_viewer::Prim>* current = nullptr;
   bool snap_on = false;
   uint64_t snapped = 0, unsnapped = 0;
   bool stubbed = false;
@@ -303,7 +309,12 @@ struct Capture {
     return prims.back();
   }
 
-  void on_object(uint32_t mesh_header, bool distant) {
+  void on_object(uint32_t mesh_header, uint32_t stream, bool distant) {
+    current = nullptr;
+    if (on && snap_on && !distant) {
+      auto it = static_prims.find({mesh_header, stream});
+      if (it != static_prims.end()) current = &it->second;
+    }
     in_object = on && !distant;  // distant ground objects: other frame layout, not snapped
     stage = !on ? Stage::None : distant ? Stage::Distant : Stage::Body;
     stage_fp = m->cpu.a[6];
@@ -393,6 +404,58 @@ struct Capture {
     }
     return false;
   }
+
+  // Match a whole primitive, in order, against the active draw stream.
+  // Comparing in the original matrix avoids changes to culling or BSP
+  // decisions. Frame::refine removes the matrix rounding at presentation.
+  bool static_shape(uint32_t at, int n, int shift) {
+    if (!current || !in_object || m->cpu.a[6] != stage_fp) return false;
+    const int sh = 8 - s16(w(stage_fp - 6));
+    const int s8 = s16(w(stage_fp - 8));
+    if (sh < 0 || sh > 24 || s8 < 0 || s8 > 15) return false;
+    const double k = std::ldexp(1.0, -sh);
+    const double scale = std::ldexp(1.0, -s8);
+    double offset[3], mat[9];
+    for (uint32_t i = 0; i < 3; ++i)
+      offset[i] = double(int32_t(m->r32(stage_fp - 32 + 4 * i) + m->r32(0x5ae28 + 4 * i))) * k;
+    for (uint32_t i = 0; i < 9; ++i) mat[i] = s16(w(0x5aed0 + 2 * i)) / 256.0;
+    auto transform = [&](const mesh_viewer::Vec3& q) {
+      const double x = q.x * scale + offset[0], y = q.y * scale + offset[1], z = q.z * scale + offset[2];
+      auto row = [&](int r) { return float(mat[r] * x + mat[r + 1] * y + mat[r + 2] * z); };
+      return Vec3{row(0), row(3), row(6)};
+    };
+    // Read the captured words once. Extrusions can accumulate rounding
+    // from both endpoints of a span and its origin, so allow a few
+    // view-space units per component, then minimise the total error.
+    Vec3 captured[40];  // on_polygon caps the count at 40
+    for (int i = 0; i < n; ++i) {
+      const uint32_t a = at + 6u * uint32_t(i);
+      captured[i] = {float(s16(w(a))), float(s16(w(a + 2))), float(s16(w(a + 4)))};
+    }
+    const mesh_viewer::Prim* match = nullptr;
+    double best = 1e30;
+    for (const auto& p : *current) {
+      if (p.kind != (n == 2 ? mesh_viewer::Prim::Line : mesh_viewer::Prim::Poly) ||
+          int(p.v.size()) != n) continue;
+      double error = 0;
+      for (int i = 0; i < n; ++i) {
+        const Vec3 v = transform(p.v[size_t(i)]);
+        const double dx = v.x - captured[i].x, dy = v.y - captured[i].y, dz = v.z - captured[i].z;
+        if (std::max({std::abs(dx), std::abs(dy), std::abs(dz)}) > 5) { error = 1e30; break; }
+        error += dx * dx + dy * dy + dz * dz;
+      }
+      if (error < best) { best = error; match = &p; }
+    }
+    if (!match) return false;
+    const float mul = float(1u << shift);
+    for (const auto& q : match->v) {
+      const Vec3 v = transform(q);
+      verts.push_back({v.x * mul, v.y * mul, v.z * mul});
+    }
+    snapped += match->v.size();
+    return true;
+  }
+
   Vec3 vertex(uint32_t at, int shift) {
     const int16_t x = s16(w(at)), y = s16(w(at + 2)), z = s16(w(at + 4));
     Vec3 v;
@@ -410,6 +473,7 @@ struct Capture {
     const int n = s16(w(0x61286));
     if (n < 3 || n > 40) return;
     add(Prim::Poly, poly_op(), n, stage_unit());
+    if (static_shape(0x61288, n, shift)) return;
     for (int i = 0; i < n; ++i) verts.push_back(vertex(0x61288 + 6u * uint32_t(i), shift));
   }
   void on_line(bool clipped) {  // $43a56 (clips) / $4397c (rejects)
@@ -422,12 +486,11 @@ struct Capture {
         return;
     }
     if (clipped && p[0].z < 1 && p[1].z < 1) return;
-    for (int i = 0; i < 2; ++i) p[i] = vertex(0x61886 + 6u * uint32_t(i), 0);
     const float unit = stage_unit();
     add(Prim::Line, line_op(), 2, unit != 0 ? unit : xform_unit);
     xform_unit = 0;
-    verts.push_back(p[0]);
-    verts.push_back(p[1]);
+    if (static_shape(0x61886, 2, 0)) return;
+    for (uint32_t i = 0; i < 2; ++i) verts.push_back(vertex(0x61886 + 6 * i, 0));
   }
   // $3c1bc transforms a ground dot itself: position relative to the camera
   // in whole world units ($5ad6a = $5ad5a >> 8), 16-bit view-space words,
@@ -1188,11 +1251,18 @@ bool Shadow::init(amiga::Machine& game, const std::string& disk_path, std::strin
       return false;
     }
   }
+  if (s.snap_enabled && !std::getenv("FA18_POOL_ONLY")) {
+    for (auto& model : mesh_viewer::load_models(game.disk_read("F-18 Interceptor"))) {
+      if (model.distant || model.types.front() < 0) continue;
+      for (auto& lod : model.lods)
+        s.cap.static_prims.emplace(Capture::Key{lod.mesh, lod.stream}, std::move(lod.prims));
+    }
+  }
   s.cap.install(s.sm, true);
   // which part of the HUD draws a pixel (Frame::overlay_hud)
   for (uint32_t a : Impl::hud_parts) s.sm.add_pc_hook(a, [&s, a] { s.enter_part(a); });
-  glr::set_object_observer([&s](uint32_t mesh, uint32_t, bool distant) {
-    if (native::g_machine == &s.sm) s.cap.on_object(mesh, distant);
+  glr::set_object_observer([&s](uint32_t mesh, uint32_t stream, bool distant) {
+    if (native::g_machine == &s.sm) s.cap.on_object(mesh, stream, distant);
   });
   game.add_pc_hook(0x4217c, [&s] { s.on_view_setup(); });
   game.add_pc_hook(0x43306, [&s] { s.on_scene_start(); });
