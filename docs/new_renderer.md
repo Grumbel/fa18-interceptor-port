@@ -48,11 +48,11 @@ then compare RAM histories with an uninterrupted flight.
 
 | Scene element | Selection and geometry | Drawing |
 |---|---|---|
-| Buildings, towers, hills and two bridges | World maps and decoded static meshes | Independent GL depth pass, optional haze |
+| Buildings, towers, hills and three bridges | World maps and decoded static meshes | Independent GL depth pass, optional haze |
 | Runway pavement and markings | World maps and decoded flat meshes | Ordered GL passes with depth testing and optional haze |
 | Added placements | Text file, boxes or decoded meshes | Same depth pass |
 | Sky, sea and land backdrop | Camera and decoded water tiles | GL stencil and palette |
-| Other bridges and remaining scenery | Game section scripts and model handlers, with precision correction where matched | Captured primitives in painter order |
+| Remaining scenery | Game section scripts and model handlers, with precision correction where matched | Captured primitives in painter order |
 | Aircraft, ships, effects and ground dots | Game state and original drawing routines on the shadow machine | Captured primitives in painter order |
 | HUD and instrument panel | Original 2D routines on the shadow machine | Textures, split by depth in VR |
 
@@ -66,7 +66,7 @@ while the script still selects objects ahead.
 
 At startup the new renderer reads all three maps after any `--world`
 edits. The reference disk has 512 entries across 95 types. After
-deduplication, 406 placements use the independent renderer.
+deduplication, 414 placements use the independent renderer.
 
 | Placements | Types | Geometry |
 |---:|---|---|
@@ -74,6 +74,7 @@ deduplication, 406 placements use the independent renderer.
 | 39 | 27–31, 43, 50, 52–69, 77–81 | Airfield pavement and paint |
 | 6 | 42, 70, 88 | Hills |
 | 2 | 32, 33 | Suspension bridge halves |
+| 8 | 34–38 | Four suspension sections, two truss sections and two approaches |
 | 3 | 39–41 | Low bridge with sloping approaches |
 
 These counts describe map entries. They say little about how much of
@@ -101,10 +102,9 @@ then writes depth normally. This assumes a runway on land at sea level.
 
 The two maps of the suspension bridge disagree on the type 33 origin
 by 64 map units. The renderer prefers the near entry when matching
-the same section within that tolerance. Types 39–41 combine near supports
-with the two longitudinal deck edges from lower detail levels. The
-[renderer audit](renderer_audit.md#roads-bridges-and-visibility) describes
-the joins. Types 34–38 still use the game path.
+the same section within that tolerance. All bridge decks now come
+from the nearest detail level. The [renderer audit](renderer_audit.md#roads-bridges-and-visibility)
+describes the recovered surfaces and the checks at the joins.
 For a close view of both halves in free flight 1, use
 
     ./build/fa18 --renderer new --haze --buildings examples/bridge.buildings ORIGINAL.adf

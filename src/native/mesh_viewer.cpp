@@ -196,6 +196,14 @@ class Decoder {
     lod_->prims.push_back(std::move(p));
   }
 
+  // Offline capture accepts every primitive. The line-set handlers OR
+  // rasteriser results into -126(a6), and poly_list tests BLT after an
+  // op. Leaving a vertex coordinate in D0 can terminate a whole list.
+  void visible() {
+    D(0) = 1;
+    flags(1, 32);
+  }
+
   void on_call(uint32_t addr) {
     switch (addr) {
       case 0x38c0a: case 0x38c0c: {               // polygon rasteriser
@@ -204,10 +212,12 @@ class Decoder {
         std::vector<Vec3> v;
         for (int i = 0; i < n; ++i) v.push_back(obj(POLY_BUF + 4 + 6u * uint32_t(i)));
         emit(Prim::Poly, std::move(v), false);
+        visible();
         break;
       }
       case 0x43a56: case 0x4397c:                 // line
         emit(Prim::Line, {obj(LINE_BUF), obj(LINE_BUF + 6)}, true);
+        visible();
         break;
       case 0x4389c: case 0x438a0: case 0x438a8: case 0x438ac: case 0x438b0: case 0x438b4: {
         Vec3 v;                                   // marker at (d0,d1,d2)
@@ -215,7 +225,7 @@ class Decoder {
         v.y = int32_t(s16(D(1))) << shift_;
         v.z = (int32_t(s16(D(2))) - Z_OFFSET) << shift_;
         emit(Prim::Point, {v}, true);
-        D(0) = 1;
+        visible();
         break;
       }
       case 0x32ad2:                               // facing test: always front

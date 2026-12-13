@@ -47,7 +47,7 @@ on the reference disk.
   (N or F), tile row and column, vertex count and integer X/Z pairs in
   world units. The final line is `end`. The backend triangulates these in
   world space and selects the detailed near grid in the overlapping area.
-* `fa18-scenery 1` stores 46 static mesh types and 406 map placements
+* `fa18-scenery 1` stores 51 static mesh types and 414 map placements
   on the reference disk. The exporter uses the existing offline model
   decoder, which executes translated polygon handlers during export.
   It resolves pavement and paint colours and triangulates the nearest
@@ -65,7 +65,7 @@ on the reference disk.
   backend and SDL. Game-dependent map selection and model loading live in
   [scenery.cpp](../src/render/scenery.cpp), outside that target. The
   viewer uses a fixed daytime palette, forward cockpit projection and
-  land backdrop. Open-ocean selection, other view modes, roads, other bridges, moving objects, effects,
+  land backdrop. Open-ocean selection, other view modes, roads, moving objects, effects,
   cockpit and HUD are still missing. No fallback image is used.
 
 Run `tests/check_flight_view.sh ORIGINAL.adf [build-directory]` to compare
@@ -105,9 +105,9 @@ placements are an example of geometry with neither dependency.
 ## Measured coverage
 
 On the reference disk, `--world-dump` gives 512 raw entries of 95 types.
-The renderer selects 413 entries of 46 types. Exact deduplication leaves
-407, then matching the offset type 33 span leaves 406 placements. Of these,
-356 are buildings and towers. The remaining 99 raw entries cover 49 types.
+The renderer selects 429 entries of 51 types. Exact deduplication leaves
+415, then matching the offset type 33 span leaves 414 placements. Of these,
+356 are buildings and towers. The remaining 83 raw entries cover 44 types.
 These are counts of records, with no weighting for screen area, frame time,
 or visibility. A single moving aircraft can dominate a view.
 
@@ -121,12 +121,12 @@ precede the screenshot request. All counts precede GPU clipping.
 | Replay | Shot | Snapshot | Placements in range | Shadow primitives | Suppressed | Retained | Retained body tags (type × count) |
 |---|---:|---:|---:|---:|---:|---:|---|
 | free1 | 4000 | 3998 | 48 | 177 | 151 | 26 | none × 26 |
-| free1 | 4655 | 4653 | 50 | 226 | 161 | 65 | 44 × 34, none × 31 |
-| free1 | 5200 | 5199 | 53 | 167 | 139 | 28 | none × 28 |
-| free1 | 5715 | 5713 | 53 | 161 | 92 | 69 | 0 × 22, 14 × 28, none × 19 |
+| free1 | 4655 | 4653 | 51 | 226 | 161 | 65 | 44 × 34, none × 31 |
+| free1 | 5200 | 5199 | 55 | 167 | 139 | 28 | none × 28 |
+| free1 | 5715 | 5713 | 55 | 161 | 92 | 69 | 0 × 22, 14 × 28, none × 19 |
 | mission7_combat | 4000 | 3999 | 48 | 72 | 52 | 20 | none × 20 |
-| mission7_combat | 4655 | 4654 | 50 | 156 | 129 | 27 | none × 27 |
-| mission7_combat | 5200 | 5200 | 53 | 417 | 317 | 100 | 14 × 61, none × 39 |
+| mission7_combat | 4655 | 4654 | 51 | 156 | 129 | 27 | none × 27 |
+| mission7_combat | 5200 | 5200 | 56 | 417 | 317 | 100 | 14 × 61, none × 39 |
 | mission7_combat | 5715 | 5715 | 48 | 202 | 140 | 62 | 44 × 34, none × 28 |
 
 All eight submitted 1,393 water triangles separately. Every retained
@@ -141,20 +141,22 @@ replacement step saves no original scene traversal.
 
 There is no general road layer in the renderer. Airfield pavement and
 markings have explicit layers. Types 32 and 33 use independently placed
-suspension spans. Types 39–41 form a second bridge in the far A map.
-Types 34–38 still depend on game selection.
+suspension spans. Types 34–38 form eight sections on either side of a
+type 70 hill. The near and far A maps agree exactly on all eight origins.
+Their nearest models provide pen-12 deck quads, with two quads for the
+bend in type 35. The standalone playback test checks surface coverage in
+five views across the towers, bend, truss and descending approach.
 
-The nearest lists for 39–41 yield 15, 27 and 72 lines respectively and
-zero polygons in the mesh viewer. The original lists contain $8040 quads
-in pen 3. Each quad extrudes one longitudinal segment by the difference
-between pool vertices 0 and 1. The last two detail levels preserve the
-two edges separately, including the slope changes on types 39 and 41.
-[scenery.cpp](../src/render/scenery.cpp) checks for parallel edges with
-equal endpoint offsets, builds the five deck quads and keeps one copy of
-each near support. This still relies on the offline model decoder.
+Types 39–41 form a third bridge in the far A map. The original $8040
+instructions produce five pen-3 deck quads, two on each sloping section
+and one on the level section. The [offline decoder](mesh_format.md)
+now returns a successful draw after capturing a line or polygon. This
+allows the rest of each list to run, including the supports on the far
+side of the type 39 crest. No deck reconstruction from lower detail
+levels is needed.
 
-The map origins are rounded. At the 41/40 join, corresponding edge ends
-differ by (41, −13) and (9, −2) in map X/Z units. At the 40/39 join the
+The third bridge’s map origins are rounded. At the 41/40 join, corresponding
+edge ends differ by (41, −13) and (9, −2) in map X/Z units. At the 40/39 join the
 differences are (1, −3) and (3, −3). All four ends are at height 32.
 The renderer preserves those small overlaps. The standalone playback test
 approaches each join from the south and checks deck coverage across 281

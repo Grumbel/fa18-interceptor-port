@@ -176,5 +176,9 @@ depth offset (so the ops' "behind the camera" tests pass), both sides of
 every plane node are followed, D = the LOD's distance, the facing test
 always reports "front", and calls into the rasteriser (`$38c0a`/`$38c0c`,
 `$43a56`/`$4397c`, `$438a0`…) are captured as polygons, lines and points.
+Each accepted primitive returns a visible result (`moveq #1,d0`, as at
+`$43c9c`), including the condition codes. The line-set handlers OR the
+results into `-126(a6)`. A stale negative coordinate in D0 can otherwise
+trigger the polygon list’s BLT exit before the next deck or tower face.
 Masked / XOR primitives (shadows, ground patches) are shown on the land
 colour.

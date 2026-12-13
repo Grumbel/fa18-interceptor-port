@@ -11,8 +11,8 @@ trap 'rm -rf "$tmp"' EXIT
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 "$build/fa18" --terrain-dump "$tmp/water" "$adf"
 "$build/fa18" --scenery-dump "$tmp/map" "$adf"
-test "$(grep -c '^mesh ' "$tmp/map")" = 46
-test "$(grep -c '^place ' "$tmp/map")" = 406
+test "$(grep -c '^mesh ' "$tmp/map")" = 51
+test "$(grep -c '^place ' "$tmp/map")" = 414
 for name in baseline recording; do
   args=()
   if [[ $name == recording ]]; then args=(--flight-log "$tmp/flight"); fi
@@ -51,6 +51,23 @@ for joint in 41 39; do
       "$tmp/map" 2>"$tmp/$joint-$time.log"
     grep -q 'captured=0 replaced=0 retained=0' "$tmp/$joint-$time.log"
   done
+done
+# Inspect the suspension towers, bend, truss and descending approach.
+# Frame numbers here are model types. Look north from 1400 map units away.
+echo 'fa18-flight 1' >"$tmp/spans"
+while read -r type x z; do
+  echo "$type $((x*256)) 120000 $(((z-1400)*256)) 0 0 0 17" >>"$tmp/spans"
+done <<'EOF'
+34 1070016 1144896
+35 1063936 1150464
+36 1062496 1151056
+37 1061500 1151352
+38 1059400 1151810
+EOF
+for type in {34..38}; do
+  "$build/fa18-view" "$tmp/water" "$tmp/spans" "$type" "$tmp/span$type.ppm" \
+    "$tmp/map" 2>"$tmp/span$type.log"
+  grep -q 'captured=0 replaced=0 retained=0' "$tmp/span$type.log"
 done
 printf 'fa18-scenery 1\nplace 32 0 0\nend\n' >"$tmp/invalid"
 if "$build/fa18-view" "$tmp/water" "$tmp/flight" 4000 "$tmp/bad.ppm" "$tmp/invalid" 2>"$tmp/error"; then
@@ -91,5 +108,12 @@ for joint in (41, 39):
         widths.append(min(sum(rgb[k:k+3] == b'\x11'*3 for k in range(3*x, len(rgb), 3840))
                           for x in range(500, 781)))
     assert 5 < widths[0] < widths[1] < widths[2], (joint, widths)
+# Each view must contain a broad pen-12 surface across the centre.
+# Allow narrow columns where towers and cables obscure the deck.
+for t in range(34, 39):
+    rgb = view(f'span{t}')
+    coverage = [sum(rgb[k:k+3] == b'\x33'*3 for k in range(3*x, len(rgb), 3840))
+                for x in range(540, 740)]
+    assert sum(coverage) > 800 and sum(bool(c) for c in coverage) >= 180, t
 print('PASS')
 PY
