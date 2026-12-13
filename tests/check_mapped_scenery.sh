@@ -30,6 +30,17 @@ run placed --buildings "$tmp/side.buildings" --haze
 cmp "$tmp/clear.hash" "$tmp/haze.hash"
 for i in {4000..4007}; do cmp "$tmp/haze$i.ppm" "$tmp/placed$i.ppm"; done
 
+# Move each model into view via a world edit and compare with its
+# independently placed counterpart. The original slot is behind us.
+for type in 32 70; do
+  sed "s/obj 74 1072128 1090560/obj $type 1069500 1093583/" "$tmp/world" >"$tmp/model.world"
+  echo "model $type 1069500 1093583 0" >"$tmp/model.buildings"
+  run "map$type" --world "$tmp/model.world"
+  run "extra$type" --buildings "$tmp/model.buildings"
+  cmp "$tmp/map${type}4000.ppm" "$tmp/extra${type}4000.ppm"
+  cmp "$tmp/placed.hash" "$tmp/extra$type.hash"
+done
+
 # The default map has a type 74 behind the starting view. Turning only
 # the head cannot put its cell into the game's forward section script.
 export FA18_VR_SIM=-120,0,0,90,480,64
@@ -55,13 +66,24 @@ def image(name, frame):
         return data[i:i+3]
     return pixel
 
+# Check the bridge cables and the hill face against the sky, so that
+# two missing models cannot satisfy the placement comparisons.
+for name, pen in [('map32', bytes((136,0,0))), ('map70', bytes((0,51,0)))]:
+    sample = image(name, 4000)
+    assert any(sample(x/640, y/360) == pen
+               for y in range(50, 158) for x in range(120, 400)), name
+
 for i in range(4000, 4008):
     clear, haze, original, turned, mist = (image(n, i) for n in
         ('clear', 'haze', 'original', 'turned', 'mist'))
     # Same grey pen. The more distant tower should pick up more blue.
     assert clear(.94,.41) == clear(.147,.38) != clear(.1,.1)
     assert clear(.94,.41)[2] < haze(.94,.41)[2] < haze(.147,.38)[2]
-    for x,y in [(.5,.2), (.5,.54), (.5,.9)]:
+    # Threshold paint is brighter than adjoining pavement.
+    assert clear(.42,.52)[0] > clear(.5,.54)[0]
+    # Pavement now receives haze. The surrounding grass, sky and panel do not.
+    assert clear(.5,.54)[2] < haze(.5,.54)[2]
+    for x,y in [(.5,.2), (.12,.54), (.5,.9)]:
         assert clear(x,y) == haze(x,y)
     for x in (.255, .755):
         assert original(x,.48) == original(x,.3)

@@ -12,10 +12,11 @@ rate, widescreen, with the game itself unchanged (same RAM hashes as
 
 | Scene element | Selection and geometry | Drawing |
 |---|---|---|
-| Mapped buildings and towers | World maps and decoded static meshes | Independent GL depth pass, optional haze |
+| Buildings, towers, hills and suspension bridge | World maps and decoded static meshes | Independent GL depth pass, optional haze |
+| Runway pavement and markings | World maps and decoded flat meshes | Ordered GL passes with depth testing and optional haze |
 | Added placements | Text file, boxes or decoded meshes | Same depth pass |
 | Sky, sea and land backdrop | Camera and decoded water tiles | GL stencil and palette |
-| Runways, bridges, hills and remaining scenery | Game section scripts and model handlers, with precision correction where matched | Captured primitives in painter order |
+| Other bridges and remaining scenery | Game section scripts and model handlers, with precision correction where matched | Captured primitives in painter order |
 | Aircraft, ships, effects and ground dots | Game state and original drawing routines on the shadow machine | Captured primitives in painter order |
 | HUD and instrument panel | Original 2D routines on the shadow machine | Textures, split by depth in VR |
 
@@ -28,30 +29,55 @@ reach the draw stage. In particular a headset can look behind the pilot
 while the script still selects objects ahead.
 
 At startup the new renderer reads all three maps after any `--world`
-edits. It takes types 45–48, 73–74, 86–87 and 91–92, deduplicating
-identical type and coordinate triples. The reference disk supplies
-356 such placements across nine types out of 512 map entries across
-95 types. These counts describe placements, not rendering coverage.
-The same small buildings repeat widely. The renderer uses their nearest
+edits. The reference disk has 512 entries across 95 types. After
+deduplication, 403 placements use the independent renderer.
+
+| Placements | Types | Geometry |
+|---:|---|---|
+| 356 | 45–48, 73–74, 86–87, 91–92 | Buildings and towers |
+| 39 | 27–31, 43, 50, 52–69, 77–81 | Airfield pavement and paint |
+| 6 | 42, 70, 88 | Hills |
+| 2 | 32, 33 | Suspension bridge halves |
+
+These counts describe map entries. They say little about how much of
+the picture the renderer owns. For example, the same small buildings
+repeat widely. The renderer uses the nearest
 decoded detail level, a horizontal 20 km range and GL clipping for the
 actual window or eye. The shadow still executes their handlers. The
 renderer drops their tagged primitives before both painter and depth
 passes to avoid duplicate surfaces.
 
-Use `--original-buildings` to restore game selection and drawing for
-mapped buildings. This also happens with `--native off`, which lacks
+Use `--original-scenery` to restore game selection and drawing for all
+these maps, or `--original-buildings` for buildings and towers alone.
+The game selects all mapped objects with `--native off`, which lacks
 the native object observer, or if world decoding fails. Explicit
-`--buildings` placements remain independent. Independent buildings
-require a 24-bit depth buffer.
+`--buildings` placements remain independent and require a 24-bit depth
+buffer, as does independently drawn map scenery.
 
-`--haze` affects only independent buildings. The shader interpolates
+The pavement models (30, 56, 57, 79) set bit 3 on land pen 4 to get
+pen 12. Markings toggle bit 1 to get pen 14. The renderer uses these
+resulting indices directly, including at intersections, and preserves
+explicit pens on line details. It tests pavement then paint against
+the captured scene depth without writing depth. Thus coplanar markings
+remain visible regardless of placement file order. Raised geometry
+then writes depth normally. This assumes a runway on land at sea level.
+
+The two maps of the suspension bridge disagree on the type 33 origin
+by 64 map units. The renderer prefers the near entry when matching
+the same section within that tolerance. Other bridge models remain
+on the game path because their decoded near lists can omit the deck.
+For a close view of both halves in free flight 1, use
+
+    ./build/fa18 --renderer new --haze --buildings examples/bridge.buildings ORIGINAL.adf
+
+`--haze` affects independent scenery. The shader interpolates
 eye-relative world coordinates in kilometres, then blends the palette
 colour toward a lightened sky pen with transmission exp(−distance / 4).
 This is an artistic visibility setting. Stencil bit 4 marks the resulting
 RGB samples so the four-bit palette resolve leaves them alone.
 
 Run `tests/check_mapped_scenery.sh ORIGINAL.adf` for the widescreen edge,
-distance tint, and both eyes when looking 120 degrees left. The test
+distance tint, bridge and hill placement, and both eyes when looking 120 degrees left. The test
 compares edited map and explicit placements over eight frames.
 
 ## Why the remaining scene uses the game code
@@ -225,8 +251,8 @@ no far plane. This option requires 24 depth bits.
 
 The new geometry starts in world coordinates. Subtract the camera and
 rotated eye offset before converting to float, then apply the same
-world-to-view matrix as water. Each passing fragment writes depth and
-replaces all four stencil bits. The normal palette and cockpit passes
+world-to-view matrix as water. Opaque structures write depth and
+replace all four palette bits or write haze-adjusted RGB. The normal palette and cockpit passes
 follow. This preserves drawing tricks between original primitives.
 
 The painter pass expands strokes in screen space at unit depth. To
@@ -260,8 +286,8 @@ models from the supplied game executable at startup.
 The renderer caches the first decoded detail level per requested type.
 It triangulates polygons in object space and draws their triangles,
 lines and points double-sided with depth testing. Lines and points are
-one GL pixel wide. Masked and XOR operations depend on prior drawing
-and are omitted. Distant ground patches use a different transform and
+one GL pixel wide. Outside the runway cases above, masked and XOR
+operations depend on prior drawing and are omitted. Distant ground patches use a different transform and
 are rejected, as are types with no usable geometry. The viewer explores
 multiple drawing branches, so animated parts and coplanar details can
 differ from the game's current view.

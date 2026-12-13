@@ -12,22 +12,22 @@
 namespace render {
 
 // Horizontal positions in world-file units. Dimensions in metres.
-struct Building {
+struct Placement {
   double x, z, width, length, height, yaw;
   int wall, side, roof;
   int type = 0;  // 0 for a box, otherwise a static object table index
 };
 
-inline bool load_buildings(const std::string& path, std::vector<Building>& out, std::string& err) {
+inline bool load_placements(const std::string& path, std::vector<Placement>& out, std::string& err) {
   std::ifstream file(path);
-  std::vector<Building> parsed;
+  std::vector<Placement> parsed;
   std::string line;
   int number = 0;
   while (std::getline(file, line)) {
     ++number;
     std::istringstream row(line.substr(0, line.find('#')));
     if ((row >> std::ws).eof()) continue;
-    Building b{};
+    Placement b{};
     std::string extra;
     auto pen = [](int i) { return i >= 0 && i < 16; };
     auto size = [](double d) { return d > 0 && d <= 10000; };
@@ -45,7 +45,7 @@ inline bool load_buildings(const std::string& path, std::vector<Building>& out, 
     if (!valid || (row >> extra) ||
         !(b.x >= 0 && b.x < 2097152 && b.z >= 0 && b.z < 2097152) ||
         !(std::abs(b.yaw) <= 360)) {
-      err = path + ":" + std::to_string(number) + ": invalid building";
+      err = path + ":" + std::to_string(number) + ": invalid scenery placement";
       return false;
     }
     b.yaw *= std::numbers::pi / 180;

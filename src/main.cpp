@@ -1604,7 +1604,7 @@ public:
       SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
       SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, es ? 0 : 1);
       SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-      SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, gls.has_buildings() ? 24 : 0);
+      SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, gls.has_scenery() ? 24 : 0);
       SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
       SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples > 1 ? 1 : 0);
       SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples > 1 ? samples : 0);
@@ -2334,9 +2334,10 @@ void usage() {
           "  --protection     keep the original codewheel check\n"
           "  --grab           grab mouse at startup (F12 toggles)\n"
           "  --no-grab        do not grab mouse (default)\n"
-          "  --haze           atmospheric haze on independently drawn buildings\n"
+          "  --haze           atmospheric haze on independent scenery\n"
+          "  --original-scenery  use game-selected scenery in the new renderer\n"
           "  --original-buildings  use game-selected buildings in the new renderer\n"
-          "  --buildings FILE add visual buildings to the new renderer\n"
+          "  --buildings FILE add scenery placements to the new renderer\n"
           "  --world FILE     remaster: use an edited world file\n"
           "\n"
           "Diagnostics and scripted replays:\n"
@@ -2441,7 +2442,7 @@ int main(int argc, char** argv) {
   amiga::ScanoutRegion hidden_scanout_region = amiga::ScanoutRegion::None;
   bool gl_direct = false;
   bool renderer_original = false;  // --renderer original: pure Amiga output
-  bool haze = false, original_buildings = false;
+  bool haze = false, original_buildings = false, original_scenery = false;
   bool renderer_new = false;       // --renderer new: GL scene from game state
   bool vr = false;                 // --vr: --renderer new on a head-mounted display
   bool vr_mono = false;            // --vr-mono: both eyes at the head's centre
@@ -2518,6 +2519,7 @@ int main(int argc, char** argv) {
     else if (a == "--mesh-dump" && i + 1 < argc) mesh_dump_dir = argv[++i];
     else if (a == "--world-dump" && i + 1 < argc) world_dump_path = argv[++i];
     else if (a == "--haze") haze = true;
+    else if (a == "--original-scenery") original_scenery = true;
     else if (a == "--original-buildings") original_buildings = true;
     else if (a == "--buildings" && i + 1 < argc) buildings_path = argv[++i];
     else if (a == "--world" && i + 1 < argc) world_path = argv[++i];
@@ -2758,8 +2760,8 @@ int main(int argc, char** argv) {
 #if defined(__EMSCRIPTEN__)
   g_host_for_js = &host;
 #endif
-  if (!renderer_new && (haze || original_buildings || !buildings_path.empty())) {
-    fprintf(stderr, "building options require --renderer new or --vr\n");
+  if (!renderer_new && (haze || original_scenery || original_buildings || !buildings_path.empty())) {
+    fprintf(stderr, "scenery options require --renderer new or --vr\n");
     return 2;
   }
   if (renderer_new) {
@@ -2767,19 +2769,19 @@ int main(int argc, char** argv) {
     world::World map;
     // In interpreter-only draw mode there is no object observer to
     // identify the original primitives that the new geometry replaces.
-    bool mapped = !original_buildings && machine.native_mode != amiga::Machine::NativeMode::Off;
+    bool mapped = !original_scenery && machine.native_mode != amiga::Machine::NativeMode::Off;
     if (mapped && !world::decode([&](uint32_t at) { return machine.r8(at); }, map, err)) {
-      fprintf(stderr, "scenery: %s, using game-selected buildings\n", err.c_str());
+      fprintf(stderr, "scenery: %s, using game-selected scenery\n", err.c_str());
       mapped = false;
     }
     if ((mapped || !buildings_path.empty()) &&
-        !host.gls.load_buildings(buildings_path, machine.disk_read("F-18 Interceptor"),
-                                 mapped ? &map : nullptr, haze, err)) {
+        !host.gls.load_scenery(buildings_path, machine.disk_read("F-18 Interceptor"),
+                                mapped ? &map : nullptr, !original_buildings, haze, err)) {
       fprintf(stderr, "%s\n", err.c_str());
       return 1;
     }
-    if (haze && !host.gls.has_buildings()) {
-      fprintf(stderr, "--haze needs mapped or added buildings\n");
+    if (haze && !host.gls.has_scenery()) {
+      fprintf(stderr, "--haze needs mapped or added scenery\n");
       return 2;
     }
   }

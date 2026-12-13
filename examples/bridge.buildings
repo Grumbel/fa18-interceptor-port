@@ -1,0 +1,4 @@
+# A visual test span across the view from the free flight 1 runway.
+# Each half ends 1584 map units from its tower along the rotated Z axis.
+model 32 1067300 1093600 90
+model 33 1070468 1093600 90

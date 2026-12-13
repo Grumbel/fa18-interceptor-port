@@ -317,6 +317,20 @@ struct Batch {
   GLenum mode = GL_TRIANGLES;
 };
 
+enum class Layer { Pavement, Markings, Structure };
+
+Layer layer_for(int type) {
+  switch (type) {
+    case 30: case 56: case 57: case 79: return Layer::Pavement;
+    case 27: case 28: case 29: case 31: case 43: case 50:
+    case 52: case 53: case 54: case 55: case 58: case 59:
+    case 60: case 61: case 62: case 63: case 64: case 65:
+    case 66: case 67: case 68: case 69: case 77: case 78:
+    case 80: case 81: return Layer::Markings;
+    default: return Layer::Structure;
+  }
+}
+
 struct StaticMesh {
   std::vector<V3> vertices;
   std::vector<Batch> batches;
@@ -325,16 +339,23 @@ struct StaticMesh {
 // The viewer has undone its temporary pool shift. At every detail band
 // the two shifts at -6 and -8 in render_body sum to the low nibble of
 // mesh byte 6 plus the dispatch shift, which cancels in world units.
-StaticMesh static_mesh(const mesh_viewer::Lod& lod) {
+StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer) {
   StaticMesh result;
   const double unit = std::ldexp(256.0, -lod.scale_shift);
   std::vector<V3> v;
   std::vector<std::pair<double, double>> flat;
   std::vector<int> tris;
   for (const auto& p : lod.prims) {
-    // Operations that depend on the previous palette index cannot be
-    // resolved independently of draw order.
-    if (p.mask != 15 || p.xr) continue;
+    // The disk builds asphalt by setting bit 3 on land (4 -> 12),
+    // then toggles bit 1 for the paint (12 -> 14). Resolve those pens
+    // explicitly so overlapping strips and repeated lists are idempotent.
+    uint8_t pen = p.colour;
+    if (layer == Layer::Pavement && p.mask == 8 && p.colour == 8 && !p.xr)
+      pen = 12;
+    else if (layer == Layer::Markings && p.mask == 2 && p.xr == 2)
+      pen = 14;
+    else if (p.mask != 15 || p.xr)
+      continue;
     v.clear();
     for (auto q : p.v) v.push_back({q.x * unit, q.y * unit, q.z * unit});
     const GLint first = GLint(result.vertices.size());
@@ -347,7 +368,7 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod) {
       result.vertices.insert(result.vertices.end(), v.begin(), v.end());
     }
     const GLsizei count = GLsizei(result.vertices.size()) - first;
-    if (count) result.batches.push_back({{p.colour, uint8_t(15 ^ p.colour)}, first, count, mode});
+    if (count) result.batches.push_back({{pen, uint8_t(15 ^ pen)}, first, count, mode});
   }
   return result;
 }
@@ -359,11 +380,11 @@ struct GlScene::Impl {
   GLint u_near = -1, u_km = -1, u_air = -1;
   bool haze = false;
   std::array<bool, 128> mapped{};
-  std::vector<Building> buildings;
+  std::vector<Placement> placements;
   std::map<int, StaticMesh> meshes;
   std::vector<float> occluders;
-  std::vector<Batch> faces;
-  void append_buildings(double x, double y, double z);
+  std::vector<Batch> pavement, markings, faces;
+  void append_scenery(double x, double y, double z);
   GLuint scene_prog = 0, image_prog = 0, vbo = 0;
   GLint u_m = -1, u_off = -1, u_clip = -1, u_colour = -1, u_image = -1, u_tex = -1, u_image_clip = -1;
   struct Tex {
@@ -480,45 +501,64 @@ struct GlScene::Impl {
 GlScene::GlScene() : p_(std::make_unique<Impl>()) {}
 GlScene::~GlScene() = default;
 
-bool GlScene::load_buildings(const std::string& path, const std::vector<uint8_t>& exe,
-                             const world::World* map, bool haze, std::string& err) {
-  std::vector<Building> buildings;
-  if (!path.empty() && !render::load_buildings(path, buildings, err)) return false;
+bool GlScene::load_scenery(const std::string& path, const std::vector<uint8_t>& exe,
+                            const world::World* map, bool include_buildings, bool haze,
+                            std::string& err) {
+  std::vector<Placement> placements;
+  if (!path.empty() && !render::load_placements(path, placements, err)) return false;
   std::array<bool, 128> mapped{};
   if (map) {
-    // Opaque towers and buildings with a static near mesh. Their
-    // placements are independent of the heading and section scripts.
+    // The near and far maps describe the same bridge sections, with
+    // slightly different rounded origins. Prefer the near placements.
     std::set<std::tuple<int, int32_t, int32_t>> seen;
+    std::vector<std::tuple<int, int32_t, int32_t>> near_spans;
     for (int i = 0; i < world::kMaps; ++i) {
       for (const auto& cell : map->maps[i].cells) {
         for (const auto& obj : cell.objects) {
           const int t = obj.type;
-          if (!((t >= 45 && t <= 48) || t == 73 || t == 74 || t == 86 || t == 87 ||
-                t == 91 || t == 92)) continue;
+          const bool building = (t >= 45 && t <= 48) || t == 73 || t == 74 ||
+                                t == 86 || t == 87 || t == 91 || t == 92;
+          const bool bridge = t == 32 || t == 33;
+          const bool hill = t == 42 || t == 70 || t == 88;
+          if (!bridge && !hill && !(building && include_buildings) && layer_for(t) == Layer::Structure)
+            continue;
           int32_t x, z;
           world::object_units(world::MapId(i), cell, obj, x, z);
+          if (bridge) {
+            if (i == world::Near) {
+              near_spans.emplace_back(t, x, z);
+            } else {
+              // Type 33's far origin differs by 64 map units. Keep
+              // unrelated placements of the same type in edited maps.
+              bool duplicate = false;
+              for (auto [type, nx, nz] : near_spans)
+                if (type == t && std::abs(nx - x) <= 64 && std::abs(nz - z) <= 64)
+                  duplicate = true;
+              if (duplicate) continue;
+            }
+          }
           if (!seen.emplace(t, x, z).second) continue;
-          Building b{};
+          Placement b{};
           b.type = t;
           b.x = x;
           b.z = z;
-          buildings.push_back(b);
+          placements.push_back(b);
           mapped[size_t(t)] = true;
         }
       }
     }
-    std::fprintf(stderr, "scenery: %zu mapped buildings, haze %s\n", seen.size(), haze ? "on" : "off");
+    std::fprintf(stderr, "scenery: %zu mapped scenery objects, haze %s\n", seen.size(), haze ? "on" : "off");
   }
   std::map<int, StaticMesh> meshes;
   std::vector<mesh_viewer::Model> models;
-  for (const Building& b : buildings) {
+  for (const Placement& b : placements) {
     if (!b.type || meshes.contains(b.type)) continue;
     if (models.empty() && !exe.empty()) models = mesh_viewer::load_models(exe);
     auto it = std::find_if(models.begin(), models.end(), [&](const auto& model) {
       return std::find(model.types.begin(), model.types.end(), b.type) != model.types.end();
     });
     if (it != models.end() && !it->distant && !it->lods.empty())
-      meshes.emplace(b.type, static_mesh(it->lods.front()));
+      meshes.emplace(b.type, static_mesh(it->lods.front(), layer_for(b.type)));
     if (!meshes.contains(b.type) || meshes.at(b.type).vertices.empty()) {
       err = path + ": no supported static geometry for type " + std::to_string(b.type);
       return false;
@@ -526,16 +566,18 @@ bool GlScene::load_buildings(const std::string& path, const std::vector<uint8_t>
   }
   p_->mapped = mapped;
   p_->haze = haze;
-  p_->buildings = std::move(buildings);
+  p_->placements = std::move(placements);
   p_->meshes = std::move(meshes);
   return true;
 }
 
-bool GlScene::has_buildings() const { return !p_->buildings.empty(); }
+bool GlScene::has_scenery() const { return !p_->placements.empty(); }
 
-void GlScene::Impl::append_buildings(double x, double y, double z) {
+void GlScene::Impl::append_scenery(double x, double y, double z) {
+  pavement.clear();
+  markings.clear();
   faces.clear();
-  for (const Building& b : buildings) {
+  for (const Placement& b : placements) {
     // Subtract in double precision before converting to GPU coordinates.
     const double dx = b.x * 256 - x, dz = b.z * 256 - z;
     if (std::hypot(dx, dz) > 20000 * kUnitsPerMetre) continue;
@@ -545,9 +587,12 @@ void GlScene::Impl::append_buildings(double x, double y, double z) {
       const GLint first = GLint(buf.size() / 3);
       for (const V3& v : mesh.vertices)
         push(dx + c * v.x - sn * v.z, v.y - y, dz + sn * v.x + c * v.z);
+      const Layer layer = layer_for(b.type);
+      auto& destination = layer == Layer::Pavement ? pavement :
+                          layer == Layer::Markings ? markings : faces;
       for (auto batch : mesh.batches) {
         batch.first += first;
-        faces.push_back(batch);
+        destination.push_back(batch);
       }
       continue;
     }
@@ -580,8 +625,8 @@ bool GlScene::init(GetProc proc, std::string& err) {
     return false;
   }
   s.gl.GetIntegerv(GL_DEPTH_BITS, &bits);
-  if (has_buildings() && bits < 24) {
-    err = "--buildings requires a 24-bit depth buffer";
+  if (has_scenery() && bits < 24) {
+    err = "independent scenery requires a 24-bit depth buffer";
     return false;
   }
   s.scene_prog = s.link(kSceneVertex, kSceneFragment, false, err);
@@ -749,7 +794,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   auto clip_point = [&](double cx, double cy, double depth) {
     const double x = -cx - half, y = (cy - 0.105) / 0.9;
     s.push(x, y, 1.0);
-    if (!buildings.empty() && depth > 0) {
+    if (!placements.empty() && depth > 0) {
       occluders.push_back(float(x * depth));
       occluders.push_back(float(y * depth));
       occluders.push_back(float(depth));
@@ -818,7 +863,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
         triangulate(v, flat, tris);
         for (int i : tris) s.push(v[size_t(i)].x, v[size_t(i)].y, v[size_t(i)].z);
         // The polygon vertices already include the eye offset.
-        if (!buildings.empty() && p.unit > 0)
+        if (!placements.empty() && p.unit > 0)
           for (size_t i = start; i < s.buf.size(); ++i) occluders.push_back(s.buf[i] * p.unit);
         s.stats.triangles += int(tris.size() / 3);
         // The original's fill never loses a polygon: one or two pixels
@@ -906,9 +951,10 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     s.push(h[i][0], 0, h[i][1]);
     s.push(h[i + 1][0], 0, h[i + 1][1]);
   }
-  append_buildings(f.camera.x + eye_world[0], f.camera.y + eye_world[1], f.camera.z + eye_world[2]);
+  append_scenery(f.camera.x + eye_world[0], f.camera.y + eye_world[1], f.camera.z + eye_world[2]);
   const GLint original_first = GLint(buf.size() / 3);
-  if (!faces.empty()) buf.insert(buf.end(), occluders.begin(), occluders.end());
+  const bool draw_scenery = !pavement.empty() || !markings.empty() || !faces.empty();
+  if (draw_scenery) buf.insert(buf.end(), occluders.begin(), occluders.end());
 
   // ---- draw ----
   gl.Viewport(target.x, target.y, target.w, target.h);
@@ -962,9 +1008,8 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   for (const Batch& b : s.batches) s.apply(b);
   s.stats.batches = int(s.batches.size());
 
-  if (!faces.empty()) {
-    // GL_LESS (default). First seed depth without touching any palette
-    // bits, then let the nearest new face replace all four bits.
+  if (draw_scenery) {
+    // Seed depth from the remaining game geometry without changing colour.
     gl.DepthMask(1);
     gl.Clear(GL_DEPTH_BUFFER_BIT);
     gl.Enable(GL_DEPTH_TEST);
@@ -984,16 +1029,27 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
       const uint32_t sky = palette[5];
       auto air = [&](int shift) { return 0.6f * float((sky >> shift) & 255) / 255.f + 0.4f; };
       gl.Uniform3f(u_air, air(16), air(8), air(0));
-      for (const Batch& face : faces) {
+    }
+    auto draw = [&](const std::vector<Batch>& layer) {
+      for (const Batch& face : layer) {
+        if (!haze) {
+          apply(face);
+          continue;
+        }
         const uint32_t c = palette[face.op.set];
         gl.Uniform4f(u_colour, float((c >> 16) & 255) / 255.f, float((c >> 8) & 255) / 255.f,
                      float(c & 255) / 255.f, 1.f);
         gl.DrawArrays(face.mode, face.first, face.count);
       }
-      gl.Uniform1f(u_km, 0);
-    } else {
-      for (const Batch& face : faces) apply(face);
-    }
+    };
+    // These are coplanar decals. Test both against the captured scene,
+    // but do not let equal-depth fragments hide later paint.
+    gl.DepthMask(0);
+    draw(pavement);
+    draw(markings);
+    gl.DepthMask(1);
+    draw(faces);
+    gl.Uniform1f(u_km, 0);
     gl.UniformMatrix3fv(s.u_m, 1, 0, ident);
     gl.Uniform1f(u_near, 0);
     gl.Disable(GL_DEPTH_TEST);

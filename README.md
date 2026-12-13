@@ -16,11 +16,12 @@ training, qualification, missions and the flight log (saved to disk).
 
 ## OpenGL renderer status
 
-`--renderer new` and `--vr` draw buildings and towers directly from the
-world maps and models on your disk. Try `--haze` to see atmospheric
-perspective on those objects, or `--original-buildings` to compare the
-game's object selection. Add placements with
-`--buildings examples/skyline.buildings`. See the
+`--renderer new` and `--vr` draw buildings, runways, hills and the
+two halves of the suspension bridge directly from the maps and models
+on your disk. Try `--haze` for atmospheric perspective or
+`--original-scenery` to compare the game's object selection. Add
+placements with `--buildings examples/skyline.buildings` or
+`--buildings examples/bridge.buildings`. See the
 [new renderer notes](docs/new_renderer.md) for what still uses the
 original scene code and how to extend the scenery.
 
