@@ -395,8 +395,12 @@ models from the supplied game executable at startup.
 
 The renderer caches the first decoded detail level per requested type.
 It triangulates polygons in object space and draws their triangles,
-lines and points double-sided with depth testing. Lines and points are
-one GL pixel wide. Outside the runway cases above, masked and XOR
+lines and points double-sided with depth testing. Mesh lines use the
+same screen-space width as captured lines, 60% of a projected Amiga
+row with a 1.25 pixel minimum. The renderer clips each line at the
+near plane and expands it into two triangles per eye, preserving the
+depth at each end. Points remain one GL pixel wide.
+Outside the runway cases above, masked and XOR
 operations depend on prior drawing and are omitted. Distant ground patches use a different transform and
 are rejected, as are types with no usable geometry. The viewer explores
 multiple drawing branches, so animated parts and coplanar details can

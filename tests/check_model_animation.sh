@@ -68,3 +68,23 @@ assert pixels(4).count(amber) > pixels(3).count(amber) + 100
 assert pixels(5) != pixels(6)
 print('PASS: flight state, phase tables, gear, afterburner and radar')
 PY
+# A single horizontal mesh line centred in a 720p image should span
+# two or three rows depending on subpixel placement. Use a legacy map
+# to check that the renderer also scales existing exported geometry.
+cat >"$tmp/line-map" <<'MAP'
+fa18-scenery 3
+mesh -5 1
+L 9 2
+-1000 0 0
+1000 0 0
+end
+MAP
+"$build/fa18-view" "$tmp/water" "$tmp/poses" 1 "$tmp/line.ppm" "$tmp/line-map"
+python3 - "$tmp/line.ppm" <<'PY'
+import sys
+_, size, _, pixels = open(sys.argv[1], 'rb').read().split(b'\n', 3)
+w, h = map(int, size.split())
+rows = [i for i in range(h) if pixels[(i*w+w//2)*3:(i*w+w//2+1)*3] == bytes.fromhex('dd9922')]
+assert 2 <= len(rows) <= 3 and rows[-1]-rows[0]+1 == len(rows), rows
+print('PASS: scaled mesh line')
+PY

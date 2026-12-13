@@ -460,6 +460,7 @@ struct GlScene::Impl {
     bool offset = false;
     double eye[3] = {}, axis[3] = {1, 1, 1};
   };
+  void expand_lines(const Target& target, const float cam[9], double width);
   void scene(const Frame& f, const uint32_t* palette, const Target& t);
   void upload(int slot, const uint32_t* argb, int w, int h, bool blend);
   void image(int slot, const float* quad, const float* clip, float sx, float sy, bool blend);
@@ -911,6 +912,75 @@ void GlScene::draw_scene_eye(const Frame& f, const uint32_t* palette, const EyeV
   s.scene(f, palette, t);
 }
 
+void GlScene::Impl::expand_lines(const Target& target, const float cam[9], double width) {
+  // Expand mesh lines before the depth pass. GL implementations may
+  // clamp line width to one pixel. Use the same physical stroke as the
+  // captured lines, with the actual eye projection for canted VR views.
+
+  auto row = [&](int r) {
+    auto entry = [&](int c) {
+      double sum = 0;
+      for (int k = 0; k < 3; ++k) sum += double(target.clip[k * 3 + r]) * cam[c * 3 + k];
+      return sum;
+    };
+    return V3{entry(0), entry(1), entry(2)};
+  };
+  const V3 right = row(0), up = row(1), forward = row(2);
+  auto cross = [](V3 a, V3 b) {
+    return V3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+  };
+  auto project = [](V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+  // Dual basis for displacing a vertex in clip X/Y at constant W.
+  const V3 rx = cross(up, forward), ry = cross(forward, right);
+  const double det = project(right, rx);
+  const double near_w = 0.5 * kUnitsPerMetre * target.depth_scale;
+  auto vertex = [&](size_t index) { return V3{buf[3 * index], buf[3 * index + 1], buf[3 * index + 2]}; };
+  auto expand = [&](Batch& batch) {
+    if (batch.mode != GL_LINES || !det) return;
+    const size_t start = buf.size() / 3;
+    for (int i = 0; i < batch.count; i += 2) {
+      V3 a = vertex(size_t(batch.first + i)), b = vertex(size_t(batch.first + i + 1));
+      double za = project(forward, a), zb = project(forward, b);
+      if (za < near_w && zb < near_w) continue;
+      if (za < near_w) {
+        std::swap(a, b);
+        std::swap(za, zb);
+      }
+      if (zb < near_w) {
+        const double t = (near_w - zb) / (za - zb);
+        b = {std::lerp(b.x, a.x, t), std::lerp(b.y, a.y, t), std::lerp(b.z, a.z, t)};
+        zb = near_w;
+      }
+      double dx = target.w * (project(right, b) / zb - project(right, a) / za);
+      double dy = target.h * (project(up, b) / zb - project(up, a) / za);
+      const double len = std::hypot(dx, dy);
+      if (len < 1e-8) {
+        dx = 1;
+        dy = 0;
+      } else {
+        dx /= len;
+        dy /= len;
+      }
+      auto corner = [&](V3 p, double depth, int end, int side) {
+        const double u = (end * dx - side * dy) * width * depth / (det * target.w);
+        const double v = (end * dy + side * dx) * width * depth / (det * target.h);
+        push(p.x + u * rx.x + v * ry.x, p.y + u * rx.y + v * ry.y, p.z + u * rx.z + v * ry.z);
+      };
+      corner(a, za, -1, -1);
+      corner(b, zb, 1, -1);
+      corner(b, zb, 1, 1);
+      corner(a, za, -1, -1);
+      corner(b, zb, 1, 1);
+      corner(a, za, -1, 1);
+    }
+    batch.mode = GL_TRIANGLES;
+    batch.first = GLint(start);
+    batch.count = GLsizei(buf.size() / 3 - start);
+  };
+  for (auto* layer : {&ground, &roads, &pavement, &markings, &faces})
+    for (auto& batch : *layer) expand(batch);
+}
+
 void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target& target) {
   Impl& s = *this;
   const GL& gl = s.gl;
@@ -1149,6 +1219,15 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     s.push(h[i + 1][0], 0, h[i + 1][1]);
   }
   append_scenery(f, f.camera.x + eye_world[0], f.camera.y + eye_world[1], f.camera.z + eye_world[2]);
+  float cam[9];
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 3; ++c) {
+      float k = f.camera.scale[size_t(r)];
+      if (r == 0) k /= float(widen);
+      if (r == 1) k /= float(heighten);
+      cam[c * 3 + r] = f.camera.rot[size_t(r * 3 + c)] * k;  // column-major for GL
+    }
+  expand_lines(target, cam, stroke * row_px);
   if (audit) {
     std::fprintf(stderr, "scene-audit frame=%llu placements=%zu water_triangles=%d "
                  "captured=%zu replaced=%zu retained=%zu unscaled=%zu moving=%zu tags=",
@@ -1189,14 +1268,6 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   gl.UniformMatrix3fv(s.u_clip, 1, 0, target.clip);
 
   // world -> view of the exact camera (row scales hold the field of view)
-  float cam[9];
-  for (int r = 0; r < 3; ++r)
-    for (int c = 0; c < 3; ++c) {
-      float k = f.camera.scale[size_t(r)];
-      if (r == 0) k /= float(widen);
-      if (r == 1) k /= float(heighten);
-      cam[c * 3 + r] = f.camera.rot[size_t(r * 3 + c)] * k;  // column-major for GL
-    }
   gl.UniformMatrix3fv(s.u_m, 1, 0, cam);
   gl.Uniform3f(s.u_off, 0, 0, 0);
   {
