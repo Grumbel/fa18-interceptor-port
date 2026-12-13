@@ -395,7 +395,6 @@ struct GlScene::Impl {
   int win_w = 0, win_h = 0;
   struct WaterTri {
     double x[3], z[3];
-    int32_t min_alt;
   };
   std::vector<WaterTri> water;
   std::vector<float> buf;
@@ -663,7 +662,6 @@ void GlScene::set_terrain(const terrain::Terrain& t) {
           w.x[k] = v[size_t(tris[i + size_t(k)])].first;
           w.z[k] = v[size_t(tris[i + size_t(k)])].second;
         }
-        w.min_alt = poly.min_altitude;
         s.water.push_back(w);
       }
     }
@@ -937,7 +935,6 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     for (int c = 0; c < 3; ++c)
       for (int r = 0; r < 3; ++r) eye_world[c] += double(f.camera.rot[size_t(r * 3 + c)]) * target.eye[r];
   for (const Impl::WaterTri& t : s.water) {
-    if (t.min_alt > f.ground_altitude) continue;
     for (int i = 0; i < 3; ++i)
       s.push(t.x[i] - f.camera.x - eye_world[0], -f.camera.y - eye_world[1], t.z[i] - f.camera.z - eye_world[2]);
     ++s.stats.water_triangles;

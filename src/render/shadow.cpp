@@ -4,7 +4,6 @@
 #include "native/globals.hpp"
 #include "native/mesh_viewer.hpp"
 #include "native/orig.hpp"
-#include "native/terrain.hpp"
 #include "native/vars.hpp"
 
 #include <algorithm>
@@ -1047,6 +1046,9 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
   const auto t_start = Clock::now();
   auto t_scene = t_start, t_2d = t_start;
   sm.restore_image(cur.image);
+  // Keep the nearest model and terrain bands on the presentation copy.
+  // Verification must reproduce the live machine's distance decisions.
+  sm.full_detail = !verify || game->full_detail;
   const auto t_restore = Clock::now();
   cap.clear();
   CamState cam, scene_cam;
@@ -1226,8 +1228,6 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
   out.prims = cap.prims;
   out.backdrop = sm.r8(0x5ab93) ? 6 : 4;
   out.water_all_planes = sm.r8(0x5aaa8) != 0;
-  out.ground_altitude = terrain::scaled_altitude(int32_t(sm.r32(0x5ad70)), sm.r8(0x5aad5),
-                                                 s16(sm.r16(0x5ad3a)));
   out.view_rows = std::min(200, int(s16(sm.r16(0x5ac7c))) + 1);
   out.game_frame = cur.image.frame;
   return true;

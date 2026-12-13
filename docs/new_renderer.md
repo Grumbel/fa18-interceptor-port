@@ -263,8 +263,13 @@ shows through the gaps between them while a near wall hides them.
 
 Depth reconstruction still treats partial plane operations as opaque
 and excludes primitives without a known scale.
-The original object selection, BSP traversal and LOD still run on the
-shadow machine. See [mesh format](mesh_format.md) for the model streams.
+The shadow machine still runs the original object selection and BSP
+traversal. With native routines enabled it forces the nearest model
+detail bands, including within polygon lists. The water mesh includes
+all altitude bands. These choices leave the live simulation alone.
+Shadow verification follows the live detail setting and `--native off`
+retains the original model LOD. Game-selected objects can still appear
+or disappear at visibility boundaries. See [mesh format](mesh_format.md) for the model streams.
 
 Run tests/check_buildings.sh ORIGINAL.adf to check file order, RAM hashes
 and visibility of the original tower shaft against near and far walls.

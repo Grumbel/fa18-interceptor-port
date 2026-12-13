@@ -100,10 +100,8 @@ struct Frame {
   float heighten = 1;
   std::vector<Vec3> verts;
   std::vector<Prim> prims;       // painter's order
-  // Ground: backdrop index (4 land, 6 open sea) and the altitude that
-  // selects the water polygons (terrain::scaled_altitude).
+  // Ground backdrop index (4 land, 6 open sea).
   uint8_t backdrop = 4;
-  int32_t ground_altitude = 0;
   bool water_all_planes = false; // $5aaa8: water in colour `water_colour`
   uint8_t water_colour = 6;
   // Rows of the 3D view in the 200-row screen (the cockpit covers the rest).
