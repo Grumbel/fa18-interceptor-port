@@ -47,6 +47,15 @@ for time in 4000 4480 4482.5 4484; do
   "$build/fa18-view" "$tmp/water" "$tmp/flight" "$time" "$tmp/$time.ppm" 2>"$tmp/$time.log"
   grep -q 'water_triangles=1393 captured=0 replaced=0 retained=0' "$tmp/$time.log"
 done
+# Face the sun from two different positions. Its sky direction is fixed.
+cat >"$tmp/sun" <<'EOF'
+fa18-flight 1
+1 273926156 100000 279254192 -4090 10800 0 17
+2 273526156 300000 279454192 -4090 10800 0 17
+EOF
+for time in 1 2; do
+  "$build/fa18-view" "$tmp/water" "$tmp/sun" "$time" "$tmp/sun$time.ppm" 2>"$tmp/sun$time.log"
+done
 # Move an aircraft across a fixed camera, then remove it for comparison.
 cat >"$tmp/crossing-flight" <<'EOF'
 fa18-flight 2
@@ -158,6 +167,9 @@ def view(time):
     assert len(rgb) == 1280 * 720 * 3
     return rgb
 sky, land, sea = bytes.fromhex('444477'), bytes.fromhex('115511'), bytes.fromhex('003366')
+sun = bytes.fromhex('dd9922')
+assert 2100 < view('sun1').count(sun) < 2200
+assert view('sun1') == view('sun2')
 empty = view('plane4')
 for i, (left, right) in enumerate([(300, 500), (550, 730), (780, 980)], 1):
     image = view(f'plane{i}')

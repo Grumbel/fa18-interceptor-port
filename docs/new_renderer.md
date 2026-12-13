@@ -51,7 +51,7 @@ then compare RAM histories with an uninterrupted flight.
 | Buildings, towers, hills and three bridges | World maps and decoded static meshes | Independent GL depth pass, optional haze |
 | Runway pavement and markings | World maps and decoded flat meshes | Ordered GL passes with depth testing and optional haze |
 | Added placements | Text file, boxes or decoded meshes | Same depth pass |
-| Sky, sea and land backdrop | Camera and decoded water tiles | GL stencil and palette |
+| Sky, sun, sea and land backdrop | Camera, fixed solar direction and decoded water tiles | GL stencil and palette |
 | Ground patches and road lines | Distant map meshes in world units | Ordered GL passes before the airfields |
 | Scenario models | Live slots matched to offline template meshes | Independent GL depth pass |
 | Cockpit views of the player aircraft, unmatched models, effects and ground dots | Game state and original drawing routines on the shadow machine | Captured primitives in painter order |

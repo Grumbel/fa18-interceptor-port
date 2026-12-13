@@ -923,6 +923,7 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
   const auto t_restore = Clock::now();
   cap.clear();
   CamState cam, scene_cam;
+  size_t sun_prims = 0;
   M3 rot = cur.cam.rot;
   try {
     using namespace native;
@@ -1003,7 +1004,9 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
     cap.on = true;
     cap.snap_on = snap_enabled && !verify;
     cap.row = 1.0 / (90.0 * heighten);
+    // Keep the original sun in the verification trace only.
     sub_43306();
+    sun_prims = cap.prims.size();
     if (int32_t(sm.r32(0x5ad5e)) > -0x8000000) {
       call_c(0x2fa6c);  // the two ground-layer passes over the object list
       call_c(0x2fa7e);
@@ -1119,7 +1122,7 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
   out.widen = float(widen);
   out.heighten = float(heighten);
   out.verts = cap.verts;
-  out.prims = cap.prims;
+  out.prims.assign(cap.prims.begin() + sun_prims, cap.prims.end());
   out.backdrop = sm.r8(0x5ab93) ? 6 : 4;
   out.water_all_planes = sm.r8(0x5aaa8) != 0;
   out.view_rows = std::min(200, int(s16(sm.r16(0x5ac7c))) + 1);

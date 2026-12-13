@@ -891,6 +891,16 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
       occluders.push_back(float(depth));
     }
   };
+  auto disc = [&](double cx, double cy, double depth, double r) {
+    const int seg = 32;
+    for (int i = 0; i < seg; ++i) {
+      const double a0 = 2 * std::numbers::pi * i / seg,
+                   a1 = 2 * std::numbers::pi * (i + 1) / seg;
+      clip_point(cx, cy, depth);
+      clip_point(cx + r * px * std::cos(a0), cy + r * py * std::sin(a0), depth);
+      clip_point(cx + r * px * std::cos(a1), cy + r * py * std::sin(a1), depth);
+    }
+  };
   auto quad = [&](double cx, double cy, double hx, double hy, double depth) {
     clip_point(cx - hx, cy - hy, depth);
     clip_point(cx + hx, cy - hy, depth);
@@ -935,6 +945,20 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   std::vector<V3> v;
   std::vector<std::pair<double, double>> flat;
   std::vector<int> tris;
+  // $43306 projects the fixed direction (-8192, 14336, -8192).
+  // Like the sky, the sun has no translation or stereo parallax.
+  auto sun_axis = [&](size_t row) {
+    const auto& m = f.camera.rot;
+    return (-4 * m[3*row] + 7 * m[3*row+1] - 4 * m[3*row+2]) * f.camera.scale[row];
+  };
+  const double sun_z = sun_axis(2);
+  if (sun_z > 0) {
+    const double cx = -sun_axis(0) / (sun_z * widen) - half;
+    const double cy = 0.105 + 0.9 * sun_axis(1) / (sun_z * heighten) - py;
+    const auto start = s.buf.size();
+    disc(cx, cy, 0, 8);
+    s.batch({9, 6}, start);
+  }
   // Count scene inputs before clipping, including the ones behind the eye.
   size_t replaced = 0, unscaled = 0;
   std::map<uint16_t, size_t> retained;
@@ -1017,15 +1041,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
         double cx = -v[0].x / v[0].z - half, cy = 0.105 + 0.9 * v[0].y / v[0].z - py;
         const double depth = v[0].z * p.unit;
         if (p.kind == Prim::Disc) {
-          const int seg = 32;
-          const double r = double(p.radius);
-          for (int i = 0; i < seg; ++i) {
-            const double a0 = 2 * std::numbers::pi * i / seg,
-                         a1 = 2 * std::numbers::pi * (i + 1) / seg;
-            clip_point(cx, cy, depth);
-            clip_point(cx + r * px * std::cos(a0), cy + r * py * std::sin(a0), depth);
-            clip_point(cx + r * px * std::cos(a1), cy + r * py * std::sin(a1), depth);
-          }
+          disc(cx, cy, depth, p.radius);
         } else {
           if (p.w == 2) cx -= 0.5 * px;  // columns x-1 and x
           if (p.h == 2) cy += 0.5 * py;
