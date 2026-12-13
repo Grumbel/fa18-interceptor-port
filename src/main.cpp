@@ -4,7 +4,7 @@
 #include "font6x10.hpp"
 #include "native/game_state.hpp"
 #include "render/gl_scene.hpp"
-#include "render/flight.hpp"
+#include "render/moving.hpp"
 #include "render/free_camera.hpp"
 #include "render/shadow.hpp"
 #include "render/vr.hpp"
@@ -1822,7 +1822,7 @@ public:
     if (audio_dev) SDL_PauseAudioDevice(audio_dev, 1);
     const bool grabbed = mouse_grab;
     set_grab(true);
-    bool active = true, mapped_only = false;
+    bool active = true, independent = false;
     const auto freq = SDL_GetPerformanceFrequency();
     auto last = SDL_GetPerformanceCounter();
     while (active && !quit) {
@@ -1849,7 +1849,7 @@ public:
         if (event.key.repeat) continue;
         camera_keys[key] = true;
         if (key == SDL_SCANCODE_END || key == SDL_SCANCODE_ESCAPE) active = false;
-        if (key == SDL_SCANCODE_TAB) mapped_only = !mapped_only;
+        if (key == SDL_SCANCODE_TAB) independent = !independent;
         if (key == SDL_SCANCODE_R) camera = render::FreeCamera(start);
         if (key == SDL_SCANCODE_F4 && (event.key.keysym.mod & KMOD_ALT)) quit = true;
       }
@@ -1871,7 +1871,7 @@ public:
       if (centre.w <= 0) { SDL_Delay(20); continue; }
       view.widen = float(area.w) / float(centre.w);
       view.spectator = &camera.eye;
-      if (mapped_only) {
+      if (independent) {
         frame.camera = camera.eye;
         frame.widen = view.widen;
         frame.prims.clear();
@@ -1882,7 +1882,7 @@ public:
       char title[256];
       std::snprintf(title, sizeof(title),
                     "Free camera [%s]  X %.0f  Z %.0f  altitude %.1f m  %.0f m/s  |  Tab layers  R reset  End resume",
-                    mapped_only ? "map only" : "full", camera.eye.x / 256, camera.eye.z / 256,
+                    independent ? "independent" : "full", camera.eye.x / 256, camera.eye.z / 256,
                     camera.eye.y / render::kUnitsPerMetre, speed);
       SDL_SetWindowTitle(win, title);
       gls.begin(dw, dh);
@@ -2458,8 +2458,8 @@ void usage() {
           "  --script FILE    scripted input (see source)\n"
           "  --mesh-dump DIR  decode the object models, write one PPM per LOD to DIR\n"
           "  --world-dump FILE  write the world database (object maps, missions) as text\n"
-          "  --flight-log FILE  record player poses for standalone rendering\n"
-          "  --scenery-dump FILE  export static map meshes and placements\n"
+          "  --flight-log FILE  record player and object poses for standalone rendering\n"
+          "  --scenery-dump FILE  export map and scenario meshes and placements\n"
           "  --terrain-dump FILE  export water polygons for standalone rendering\n"
           "  --map-dump FILE  top-down map (water, objects) of the world as PPM\n"
           "  --det-timing     deterministic timing for replay comparisons\n"
@@ -2797,7 +2797,7 @@ int main(int argc, char** argv) {
   uint64_t last_sample = 0;
   if (!flight_path.empty()) {
     flight_log.open(flight_path);
-    if (!(flight_log << "fa18-flight 1\n")) {
+    if (!(flight_log << "fa18-flight 2\n")) {
       fprintf(stderr, "cannot write %s\n", flight_path.c_str());
       return 1;
     }
@@ -2806,14 +2806,16 @@ int main(int argc, char** argv) {
     machine.add_pc_hook(0x2112c, [&machine, &flight_log, &last_sample] {
       const auto frame = machine.frame_count();
       if (!machine.r8(0x5aa8d) || frame <= last_sample) return;
-      const auto state = gamestate::read([&machine](uint32_t a, int n) -> uint32_t {
+      const gamestate::Reader read = [&machine](uint32_t a, int n) -> uint32_t {
         return n == 1 ? machine.r8(a) : n == 2 ? machine.r16(a) : machine.r32(a);
-      });
+      };
+      const auto state = gamestate::read(read);
       if (state.player < 0) return;
       const auto& player = state.scenario[size_t(state.player)];
       if (!player.active) return;
       render::write_sample(flight_log, {frame, player.pos.x, player.pos.y, player.pos.z,
-                                        player.pitch, player.heading, player.bank, player.seat});
+                                        player.pitch, player.heading, player.bank, player.seat,
+                                        render::sample_objects(state, read, false)});
       last_sample = frame;
     });
   }

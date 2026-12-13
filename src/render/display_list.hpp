@@ -85,7 +85,14 @@ struct EyeView {
   int width = 0, height = 0;  // pixels of the eye's picture
 };
 
+struct MovingObject {
+  int slot, model;
+  double x, y, z;
+  std::array<double, 9> axes;  // local axes in world space, one per row
+};
+
 struct Frame {
+  std::vector<MovingObject> objects;
   Camera camera;
   // The primitives are in the view space of the quantised matrix the
   // original code used; `refine` (row-major) takes them to the view space

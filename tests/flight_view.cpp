@@ -10,9 +10,11 @@
 int main() {
   using namespace render;
   std::ostringstream log;
-  log << "fa18-flight 1\n";
-  write_sample(log, {10, 100, 200, 300, 0, 28720, 0, 17});
-  write_sample(log, {14, 108, 204, 312, 0, 80, 0, 17});
+  log << "fa18-flight 2\n";
+  write_sample(log, {10, 100, 200, 300, 0, 28720, 0, 17,
+                     {{3, -7, 100, 200, 300, 0, 28720, 0}, {4, -2, 20, 0, 0, 0, 0, 0}}});
+  write_sample(log, {14, 108, 204, 312, 0, 80, 0, 17,
+                     {{4, -3, 500, 0, 0, 0, 0, 0}, {3, -7, 200, 300, 400, 0, 80, 0}}});
   write_sample(log, {18, 108, 204, 312, 0, 80, 0, 48});
   Frame frame;
   const auto& eye = frame.camera;
@@ -24,6 +26,15 @@ int main() {
   // The shorter arc from 359 to 1 degrees passes through north.
   if (!sample(12) || frame.game_frame != 14 || std::abs(eye.x - 104) > 1e-6 || std::abs(eye.y - 1482) > 1e-6 ||
       std::abs(eye.z - 5426) > 1e-6 || std::abs(eye.rot[8] - 1) > 1e-6) return 1;
+
+  if (frame.objects.size() != 2 || frame.objects[0].x != 150 ||
+      std::abs(frame.objects[0].axes[8] - 1) > 1e-6 ||
+      frame.objects[1].model != -2 || frame.objects[1].x != 20 ||
+      !sample(14) || frame.objects[0].model != -3 || !sample(18) || !frame.objects.empty()) return 1;
+  for (const char* row : {"17", "1 0 -17 0 0 0 0 0 0", "2 1 -1 0 0 0 0 0 0 1 -2 0 0 0 0 0 0"}) {
+    std::istringstream invalid(std::string("fa18-flight 2\n1 0 0 0 0 0 0 17 ") + row);
+    if (sample_flight(invalid, 1, frame)) return 1;
+  }
 
   // Positive camera X points left. A right turn followed by forward
   // motion therefore decreases world X. Diagonal speed stays constant.

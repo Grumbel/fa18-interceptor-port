@@ -40,16 +40,16 @@ start=$(title)
 xdotool keydown shift keydown e keydown w keydown Right
 sleep .5
 xdotool keyup Right keyup w keyup e keyup shift key Tab
-await_title 'Free camera [map only]'
+await_title 'Free camera [independent]'
 moved=$(title)
 [[ ${start#*]} != "${moved#*]}" ]]
 xdotool key r
-await_title "Free camera [map only]${start#*]}"
+await_title "Free camera [independent]${start#*]}"
 xdotool key Escape
 await_title 'F/A-18 Interceptor'
 wait "$pid"
 pid=
-grep -q 'water_triangles=1393 captured=0 replaced=0 retained=0' "$tmp/camera"
+grep -q 'water_triangles=1393 captured=0 replaced=0 retained=0 unscaled=0 moving=2 ' "$tmp/camera"
 grep -q '^\[ramhash\] frame 4200 ' "$tmp/camera"
 diff <(grep '^\[ramhash\]' "$tmp/control") <(grep '^\[ramhash\]' "$tmp/camera")
 echo PASS

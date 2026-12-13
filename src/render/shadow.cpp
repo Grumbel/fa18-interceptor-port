@@ -1,4 +1,5 @@
 #include "render/shadow.hpp"
+#include "render/moving.hpp"
 #include "render/rotation.hpp"
 
 #include "native/gl_renderer.hpp"
@@ -650,6 +651,8 @@ struct Shadow::Impl {
   struct Snap {
     Machine::Image image;
     CamState cam;
+    int player = -1;
+    std::vector<ObjectSample> objects;
     bool valid = false;
   };
   Snap cur, prev;
@@ -674,6 +677,14 @@ struct Shadow::Impl {
     std::swap(prev, cur);
     std::swap(cur.image, pending);  // keeps the buffers' capacity
     cur.cam = read_camera(*game);
+    // Take absolute positions before the shadow rebases sector crossings.
+    const Ram ram{cur.image.ram};
+    const gamestate::Reader read = [&](uint32_t a, int n) -> uint32_t {
+      return n == 1 ? ram.r[a] : n == 2 ? ram.w(a) : ram.l(a);
+    };
+    const auto state = gamestate::read(read);
+    cur.player = state.player;
+    cur.objects = sample_objects(state, read, true);
     cur.valid = true;
     ++serial;
     if (verify) game_cap.on = true;
@@ -918,6 +929,12 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
     if (interpolate) interpolate_objects(sm, prev.image.ram, cur.image.ram, double(alpha));
     sub_4217c();
     cam = read_camera(sm);
+    // Match the newer snapshot's slots when suppressing captured geometry.
+    out.objects.clear();
+    for (const auto& o : cur.objects) {
+      if (o.slot == cur.player && !cam.external && !view.spectator) continue;
+      out.objects.push_back(object_pose(o, interpolate ? prev.objects : cur.objects, 1.0 - alpha));
+    }
     if (interpolate) rot = slerp(prev.cam.rot, cur.cam.rot, alpha);
     M3 seat_rot = rot;  // the game's own view direction at this moment
     if (view.head) {

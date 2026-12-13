@@ -24,17 +24,17 @@ in metres per second.
 | E / Q | Rise / descend vertically |
 | Wheel | Adjust speed from 1 to 5,000 m/s (initially 100) |
 | Hold Shift | Multiply speed by ten |
-| Tab | Switch between the full view and independent map layers |
+| Tab | Switch between the full view and independent scene |
 | R | Reset position, orientation and speed |
 | End or Esc | Return to flight and restore the previous mouse grab |
 
 The full view rebuilds the scene on the shadow machine at the detached
 eye. Object selection can still depend on the aircraft's sector, heading
 and current flight view. For long trips, use **Tab** to inspect terrain
-and mapped objects alone. This skips shadow traversal while moving and
+and mapped objects together with frozen scenario models, including your aircraft. This skips shadow traversal while moving and
 uses the frozen flight palette and backdrop. The renderer still honours
 startup options such as `--original-scenery`, which removes the independent
-map placements. The camera passes through geometry and stops one metre
+map placements and moving models. The camera passes through geometry and stops one metre
 above sea level. VR keeps its existing headset controls.
 
 Run `tests/check_free_camera.sh ORIGINAL.adf [fa18]` with Xvfb and xdotool
@@ -52,9 +52,25 @@ then compare RAM histories with an uninterrupted flight.
 | Runway pavement and markings | World maps and decoded flat meshes | Ordered GL passes with depth testing and optional haze |
 | Added placements | Text file, boxes or decoded meshes | Same depth pass |
 | Sky, sea and land backdrop | Camera and decoded water tiles | GL stencil and palette |
-| Remaining scenery | Game section scripts and model handlers, with precision correction where matched | Captured primitives in painter order |
-| Aircraft, ships, effects and ground dots | Game state and original drawing routines on the shadow machine | Captured primitives in painter order |
+| Ground patches and road lines | Distant map meshes in world units | Ordered GL passes before the airfields |
+| Scenario models | Live slots matched to offline template meshes | Independent GL depth pass |
+| Cockpit views of the player aircraft, unmatched models, effects and ground dots | Game state and original drawing routines on the shadow machine | Captured primitives in painter order |
 | HUD and instrument panel | Original 2D routines on the shadow machine | Textures, split by depth in VR |
+
+### Moving objects
+
+The renderer samples the 16 scenario slots at view setup. For each active
+slot it matches the model and detail list addresses to the mission
+templates. It uses absolute positions and rotates local mesh vertices
+by the interpolated aircraft axes. A slot change or a large position
+jump breaks interpolation. The original slot draw is suppressed only
+when the renderer has a matching mesh. The player model appears in
+external views and the free camera. Cockpit views retain the original
+view-dependent parts of the aircraft.
+
+These are rigid models at their nearest decoded detail level. Animated
+parts and damage variants can differ from the original. Use
+`--original-scenery` to compare with the game's model selection.
 
 ### Mapped scenery
 

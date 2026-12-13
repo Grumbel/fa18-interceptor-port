@@ -1,6 +1,6 @@
 # Can the flight renderer run from state alone?
 
-**Standalone playback can draw terrain and selected static scenery.**
+**Standalone playback can draw terrain, mapped scenery and rigid scenario models.**
 Every interactive flight picture in the new renderer
 requires a second machine to run the game's scene code. OpenGL owns the
 rasterization. The port owns only part of the scene construction. Neither
@@ -19,7 +19,7 @@ as the simulation and as a separate reference for tests.
 Build the desktop OpenGL targets and record one flight. Keep both asset
 files local like the disk they came from. Export water and scenery
 separately, then run the simulation with the
-original renderer and record the player's pose at game-frame entry.
+original renderer and record player and scenario poses at game-frame entry.
 
 ```sh
 cmake -B build
@@ -38,8 +38,11 @@ At 4482.5 the aircraft is inverted above the shoreline. The audit reports
 the newer sample time, 1,393 water triangles and zero captured primitives
 on the reference disk.
 
-* `fa18-flight 1` rows contain frame, absolute X/Y/Z in world units,
-  pitch, heading, bank (28,800 units per turn) and seat code. The adapter
+* `fa18-flight 2` rows contain frame, absolute X/Y/Z in world units,
+  pitch, heading, bank (28,800 units per turn) and seat code. Then come the
+  object count and up to 16 groups of slot, negative template ID,
+  absolute X/Y/Z, pitch, heading and bank. The forward view omits
+  the player model. Version 1 rows end at the seat code. The adapter
   samples at $2112c before the simulation update, at most once per video
   frame. It never needs a rasterizer hook. Use one continuous flight per
   recording. There are no discontinuity markers for resets or teleports.
@@ -47,8 +50,10 @@ on the reference disk.
   (N or F), tile row and column, vertex count and integer X/Z pairs in
   world units. The final line is `end`. The backend triangulates these in
   world space and selects the detailed near grid in the overlapping area.
-* `fa18-scenery 1` stores 95 static mesh types and 496 map placements
-  on the reference disk. The exporter uses the existing offline model
+* `fa18-scenery 2` stores 95 static mesh types, 16 scenario templates
+  (IDs −1 through −16) and 496 map placements
+  on the reference disk.
+  The reader also accepts version 1 static assets. The exporter uses the existing offline model
   decoder, which executes translated polygon handlers during export.
   It resolves pavement and paint colours and triangulates the nearest
   detail level once. Each `mesh TYPE BATCHES` contains batches of triangles
@@ -65,7 +70,8 @@ on the reference disk.
   backend and SDL. Game-dependent map selection and model loading live in
   [scenery.cpp](../src/render/scenery.cpp), outside that target. The
   viewer uses a fixed daytime palette, forward cockpit projection and
-  land backdrop. Open-ocean selection, other view modes, full road widths, moving objects, effects,
+  land backdrop. Open-ocean selection, other view modes, full road widths,
+  animated model parts, effects,
   cockpit and HUD are still missing. No fallback image is used.
 
 Run `tests/check_flight_view.sh ORIGINAL.adf [build-directory]` to compare
@@ -82,8 +88,9 @@ also exercises the format and camera math without an ADF or GL context.
 | Frame boundary | Interpolation and presentation scheduling | Live PC hooks at $4217c and $43306 capture a machine image and the final game camera. Flight eligibility also depends on the latest shadow snapshot. |
 | Camera | Rotation interpolation, precision correction, widescreen, head tracking and stereo projection | Shadow view setup, camera placement, view effects and original row scales. A final view matrix from a previous game draw is already derived render state. |
 | Sky, land and sea | Hemisphere, land background, decoded water meshes, clipping and shading | Shadow camera and backdrop flags, live palette. The shadow runs the old horizon and terrain routines for side effects before drawing the sun. |
-| Selected static scenery | Map positions, deduplication, range test, world transforms, decal ordering and depth rendering | The offline model decoder executes translated polygon handlers. The shadow still traverses these models. A type tag suppresses their captured primitives. |
-| Remaining scenery, moving models, effects, sun and ground dots | Some vertices are reconstructed at higher precision. GL expands strokes and triangulates polygons. | Game visibility, dispatch, draw streams, conditional geometry and primitive order. Correcting a captured vertex still requires that the original emitted it. |
+| Mapped scenery | Map positions, deduplication, range test, world transforms, decal ordering and depth rendering | The offline model decoder executes translated polygon handlers. The shadow still traverses these models. A type tag suppresses their captured primitives. |
+| Scenario models | Position, attitude, slot matching and depth rendering | Mission template assignment and offline mesh decoder. The shadow handles unmatched models and cockpit views of the player. |
+| Effects, sun and ground dots | Some vertices are reconstructed at higher precision. GL expands strokes and triangulates polygons. | Game visibility, dispatch, draw streams, conditional geometry and primitive order. Correcting a captured vertex still requires that the original emitted it. |
 | Occlusion and haze | GPU projection, depth tests, fog and palette resolution | Captured primitives seed depth even for independently placed meshes. Unknown units cannot supply depth. Masked operations are approximated as opaque for depth. |
 | Colour and overlays | GL compositing, VR separation and placement | Live scanout palettes. The shadow reruns 2D routines against two backgrounds, reads the planes and infers coverage. Menus and failed flight builds can use the live bitmap. |
 
@@ -119,19 +126,22 @@ precede the screenshot request. All counts precede GPU clipping.
 
 | Replay | Shot | Snapshot | Placements in range | Shadow primitives | Suppressed | Retained | Retained body tags (type × count) |
 |---|---:|---:|---:|---:|---:|---:|---|
-| free1 | 4000 | 3998 | 48 | 177 | 151 | 26 | none × 26 |
-| free1 | 4655 | 4653 | 51 | 226 | 161 | 65 | 44 × 34, none × 31 |
-| free1 | 5200 | 5199 | 55 | 167 | 139 | 28 | none × 28 |
-| free1 | 5715 | 5713 | 55 | 161 | 92 | 69 | 0 × 22, 14 × 28, none × 19 |
-| mission7_combat | 4000 | 3999 | 48 | 72 | 52 | 20 | none × 20 |
-| mission7_combat | 4655 | 4654 | 51 | 156 | 129 | 27 | none × 27 |
-| mission7_combat | 5200 | 5200 | 56 | 417 | 317 | 100 | 14 × 61, none × 39 |
-| mission7_combat | 5715 | 5715 | 48 | 202 | 140 | 62 | 44 × 34, none × 28 |
+| free1 | 4000 | 3998 | 66 | 177 | 169 | 8 | none × 8 |
+| free1 | 4655 | 4653 | 69 | 226 | 215 | 11 | none × 11 |
+| free1 | 5200 | 5199 | 73 | 167 | 157 | 10 | none × 10 |
+| free1 | 5715 | 5713 | 73 | 161 | 132 | 29 | 0 × 22, none × 7 |
+| mission7_combat | 4000 | 3999 | 66 | 72 | 64 | 8 | none × 8 |
+| mission7_combat | 4655 | 4654 | 69 | 156 | 147 | 9 | none × 9 |
+| mission7_combat | 5200 | 5200 | 78 | 417 | 406 | 11 | none × 11 |
+| mission7_combat | 5715 | 5715 | 66 | 202 | 194 | 8 | none × 8 |
+
+The separate `moving` count reports submitted scenario instances before
+clipping. Each free flight snapshot submitted one. The mission snapshots
+submitted two, two, two and three.
 
 All eight submitted 1,393 water triangles separately. Every retained
 primitive in this sample had a positive unit scale. A tag of `none` means
-the normal model body could not be attributed at the current stack frame,
-including distant handlers and non-model draws. Slot 0 is the player in
+the draw could not be attributed to a model at the current stack frame. Slot 0 is the player in
 free flight. With `--original-scenery` all four free-flight capture totals
 were identical and suppression fell to zero. This demonstrates that the
 replacement step saves no original scene traversal.
@@ -199,7 +209,7 @@ stationary bridge test cannot distinguish them.
    widths and material masks against multiple reference views. Deduplicate
    overlapping maps by instance identity. Use one world-space camera and
    depth convention for terrain, surfaces and structures.
-4. **Complete the scene.** Add moving records and articulated parts,
+4. **Complete the scene.** Add articulated parts,
    effects, ground detail and lighting. Reconstruct the palette from state.
    Give overlays a separate state-based interface. Verify a moving approach,
    a banked shoreline, an external camera, close crossings and stereo

@@ -420,7 +420,7 @@ struct GlScene::Impl {
   std::map<int, StaticMesh> meshes;
   std::vector<float> occluders;
   std::vector<Batch> ground, roads, pavement, markings, faces;
-  void append_scenery(double x, double y, double z);
+  void append_scenery(const Frame& frame, double x, double y, double z);
   GLuint scene_prog = 0, image_prog = 0, vbo = 0;
   GLint u_m = -1, u_off = -1, u_clip = -1, u_colour = -1, u_image = -1, u_tex = -1, u_image_clip = -1;
   struct Tex {
@@ -551,6 +551,16 @@ bool GlScene::set_scenery(std::vector<Placement> placements, const std::array<bo
       return false;
     }
   }
+  if (std::any_of(mapped.begin(), mapped.end(), [](bool enabled) { return enabled; })) {
+    for (const auto& model : models) {
+      if (model.lods.empty()) continue;
+      for (int type : model.types) {
+        if (type >= 0) continue;
+        auto mesh = static_mesh(model.lods.front(), Layer::Structure, false);
+        if (!mesh.vertices.empty()) meshes.emplace(type, std::move(mesh));
+      }
+    }
+  }
   p_->mapped = mapped;
   p_->haze = haze;
   p_->placements = std::move(placements);
@@ -561,7 +571,7 @@ bool GlScene::set_scenery(std::vector<Placement> placements, const std::array<bo
 // Store each model once in local world units. The viewer still performs
 // range selection, camera-relative transforms and depth testing per frame.
 bool GlScene::write_map_scenery(std::ostream& out) const {
-  out << "fa18-scenery 1\n" << std::setprecision(std::numeric_limits<double>::max_digits10);
+  out << "fa18-scenery 2\n" << std::setprecision(std::numeric_limits<double>::max_digits10);
   for (const auto& [type, mesh] : p_->meshes) {
     out << "mesh " << type << ' ' << mesh.batches.size() << '\n';
     for (const auto& b : mesh.batches) {
@@ -583,17 +593,17 @@ bool GlScene::write_map_scenery(std::ostream& out) const {
 bool GlScene::read_map_scenery(std::istream& in) {
   std::string tag;
   int version;
-  if (!(in >> tag >> version) || tag != "fa18-scenery" || version != 1) return false;
+  if (!(in >> tag >> version) || tag != "fa18-scenery" || (version != 1 && version != 2)) return false;
   std::map<int, StaticMesh> meshes;
   std::vector<Placement> placements;
   std::array<bool, 128> mapped{};
   int remaining = 1000000;
   while (in >> tag && tag != "end") {
     int type;
-    if (!(in >> type) || type <= 0 || type >= int(mapped.size())) return false;
+    if (!(in >> type) || type == 0 || type < (version == 2 ? -16 : 1) || type >= int(mapped.size())) return false;
     if (tag == "place") {
       int32_t x, z;
-      if (!(in >> x >> z) || !meshes.contains(type) || placements.size() >= 65536) return false;
+      if (type < 0 || !(in >> x >> z) || !meshes.contains(type) || placements.size() >= 65536) return false;
       Placement b{};
       b.type = type;
       b.x = x;
@@ -632,15 +642,30 @@ bool GlScene::read_map_scenery(std::istream& in) {
   return true;
 }
 
-bool GlScene::needs_depth() const { return p_->haze || !p_->placements.empty(); }
+bool GlScene::needs_depth() const { return p_->haze || !p_->placements.empty() || !p_->meshes.empty(); }
 
-void GlScene::Impl::append_scenery(double x, double y, double z) {
+void GlScene::Impl::append_scenery(const Frame& frame, double x, double y, double z) {
   submitted_placements = 0;
   ground.clear();
   roads.clear();
   pavement.clear();
   markings.clear();
   faces.clear();
+  for (const auto& o : frame.objects) {
+    auto it = meshes.find(o.model);
+    if (it == meshes.end()) continue;
+    const auto& mesh = it->second;
+    const GLint first = GLint(buf.size() / 3);
+    const auto& m = o.axes;
+    for (const V3& v : mesh.vertices) {
+      auto component = [&](size_t i) { return m[i]*v.x + m[i+3]*v.y + m[i+6]*v.z; };
+      push(o.x - x + component(0), o.y - y + component(1), o.z - z + component(2));
+    }
+    for (auto batch : mesh.batches) {
+      batch.first += first;
+      faces.push_back(batch);
+    }
+  }
   for (const Placement& b : placements) {
     // Subtract in double precision before converting to GPU coordinates.
     const double dx = b.x * 256 - x, dz = b.z * 256 - z;
@@ -913,8 +938,16 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   // Count scene inputs before clipping, including the ones behind the eye.
   size_t replaced = 0, unscaled = 0;
   std::map<uint16_t, size_t> retained;
+  auto replaced_types = mapped;
+  size_t moving = 0;
+  for (const auto& o : f.objects) {
+    if (meshes.contains(o.model)) {
+      replaced_types.at(size_t(o.slot)) = true;
+      ++moving;
+    }
+  }
   for (const Prim& p : f.prims) {
-    if (p.object_type < mapped.size() && mapped[p.object_type]) {
+    if (p.object_type < replaced_types.size() && replaced_types[p.object_type]) {
       ++replaced;
       continue;
     }
@@ -1026,12 +1059,12 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     s.push(h[i][0], 0, h[i][1]);
     s.push(h[i + 1][0], 0, h[i + 1][1]);
   }
-  append_scenery(f.camera.x + eye_world[0], f.camera.y + eye_world[1], f.camera.z + eye_world[2]);
+  append_scenery(f, f.camera.x + eye_world[0], f.camera.y + eye_world[1], f.camera.z + eye_world[2]);
   if (audit) {
     std::fprintf(stderr, "scene-audit frame=%llu placements=%zu water_triangles=%d "
-                 "captured=%zu replaced=%zu retained=%zu unscaled=%zu tags=",
+                 "captured=%zu replaced=%zu retained=%zu unscaled=%zu moving=%zu tags=",
                  static_cast<unsigned long long>(f.game_frame), submitted_placements,
-                 stats.water_triangles, f.prims.size(), replaced, f.prims.size() - replaced, unscaled);
+                 stats.water_triangles, f.prims.size(), replaced, f.prims.size() - replaced, unscaled, moving);
     for (auto [type, count] : retained) {
       if (type == Prim::untagged) std::fprintf(stderr, " none:%zu", count);
       else std::fprintf(stderr, " %u:%zu", unsigned(type), count);

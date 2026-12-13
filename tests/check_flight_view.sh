@@ -11,7 +11,8 @@ trap 'rm -rf "$tmp"' EXIT
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 "$build/fa18" --terrain-dump "$tmp/water" "$adf"
 "$build/fa18" --scenery-dump "$tmp/map" "$adf"
-test "$(grep -c '^mesh ' "$tmp/map")" = 95
+test "$(grep -c '^mesh [0-9]' "$tmp/map")" = 95
+test "$(grep -c '^mesh -' "$tmp/map")" = 16
 test "$(grep -c '^place ' "$tmp/map")" = 496
 # The distant road header ends before X. Its first vertex must not
 # affect scale, and coincident scratch vertices contribute no geometry.
@@ -31,12 +32,25 @@ for name in baseline recording; do
   grep -q 'frame 4500 ' "$tmp/$name.hash"
 done
 cmp "$tmp/baseline.hash" "$tmp/recording.hash"
+awk '$1 == 3998 && $9 > 0 && $10 == 14 && $11 == -9 {found=1} END {exit !found}' "$tmp/flight"
 
 # Playback receives only terrain and simulation records. No display list.
 export SDL_VIDEODRIVER=offscreen FA18_SCENE_AUDIT=1
 for time in 4000 4480 4482.5 4484; do
   "$build/fa18-view" "$tmp/water" "$tmp/flight" "$time" "$tmp/$time.ppm" 2>"$tmp/$time.log"
   grep -q 'water_triangles=1393 captured=0 replaced=0 retained=0' "$tmp/$time.log"
+done
+# Move an aircraft across a fixed camera, then remove it for comparison.
+cat >"$tmp/crossing-flight" <<'EOF'
+fa18-flight 2
+1 273926156 100000 279254192 0 0 0 17 1 10 -7 273946156 101280 279320000 0 0 0
+3 273926156 100000 279254192 0 0 0 17 1 10 -7 273906156 101280 279320000 0 0 0
+4 273926156 100000 279254192 0 0 0 17 0
+EOF
+for time in 1 2 3 4; do
+  "$build/fa18-view" "$tmp/water" "$tmp/crossing-flight" "$time" "$tmp/plane$time.ppm" \
+    "$tmp/map" 2>"$tmp/plane$time.log"
+  grep -q 'captured=0 replaced=0 retained=0' "$tmp/plane$time.log"
 done
 # Isolate structures from the runway and from the shoreline. The second
 # camera looks along the suspension bridge from south of the near span.
@@ -119,6 +133,11 @@ def view(time):
     assert len(rgb) == 1280 * 720 * 3
     return rgb
 sky, land, sea = bytes.fromhex('444477'), bytes.fromhex('115511'), bytes.fromhex('003366')
+empty = view('plane4')
+for i, (left, right) in enumerate([(300, 500), (550, 730), (780, 980)], 1):
+    image = view(f'plane{i}')
+    xs = [k//3 % 1280 for k in range(0, len(image), 3) if image[k:k+3] != empty[k:k+3]]
+    assert len(xs) > 250 and left < min(xs) < max(xs) < right, i
 level = view(4000)
 assert level[:3] == sky and level[-3:] == land
 # Inverted at the top of the loop. The horizon moves through the short
