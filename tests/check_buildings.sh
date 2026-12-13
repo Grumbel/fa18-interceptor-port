@@ -70,6 +70,22 @@ tower, sky = pixels('base')
 wall, beside = pixels('near')
 assert tower != sky and wall == beside and wall not in (tower, sky)
 assert pixels('far') == (tower, wall)
+# A slice between the tower shaft and roof crosses four thin supports.
+# The far wall shows through the gaps. The near wall hides every support.
+def cab(name):
+    with (Path(sys.argv[1]) / (name + '.ppm')).open('rb') as f:
+        assert f.readline().strip() == b'P6'
+        w, h = map(int, f.readline().split())
+        assert f.readline().strip() == b'255'
+        data = f.read()
+        row = int(.293 * h) * w
+        return [data[3*i:3*i+3] for i in range(row + int(.125*w), row + int(.17*w))]
+
+assert all(p == wall for p in cab('near'))
+far_cab = cab('far')
+assert sum(p != wall for p in far_cab) >= 4
+assert far_cab[len(far_cab) // 2] == wall
+
 def eyes(name):
     with (Path(sys.argv[1]) / (name + '.ppm')).open('rb') as f:
         assert f.readline().strip() == b'P6'

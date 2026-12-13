@@ -697,20 +697,30 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   const double px = 2.0 / (320.0 * widen), py = 2.0 / (200.0 * heighten);
   const double half = 1.0 / (320.0 * widen);  // the projector's half-pixel offset
   // a low-res position (clip units) as a view-space point at depth 1
-  auto clip_point = [&](double cx, double cy) { s.push(-cx - half, (cy - 0.105) / 0.9, 1.0); };
-  auto quad = [&](double cx, double cy, double hx, double hy) {
-    clip_point(cx - hx, cy - hy);
-    clip_point(cx + hx, cy - hy);
-    clip_point(cx + hx, cy + hy);
-    clip_point(cx - hx, cy - hy);
-    clip_point(cx + hx, cy + hy);
-    clip_point(cx - hx, cy + hy);
+  // Keep the painter vertices at z=1. For the depth pass unproject
+  // each corner along the same ray to its anchor's scaled world depth.
+  auto clip_point = [&](double cx, double cy, double depth) {
+    const double x = -cx - half, y = (cy - 0.105) / 0.9;
+    s.push(x, y, 1.0);
+    if (!buildings.empty() && depth > 0) {
+      occluders.push_back(float(x * depth));
+      occluders.push_back(float(y * depth));
+      occluders.push_back(float(depth));
+    }
+  };
+  auto quad = [&](double cx, double cy, double hx, double hy, double depth) {
+    clip_point(cx - hx, cy - hy, depth);
+    clip_point(cx + hx, cy - hy, depth);
+    clip_point(cx + hx, cy + hy, depth);
+    clip_point(cx - hx, cy - hy, depth);
+    clip_point(cx + hx, cy + hy, depth);
+    clip_point(cx - hx, cy + hy, depth);
   };
   // Lines are one low-res pixel wide in the original; at the window's
   // resolution a narrower stroke keeps their weight without the steps.
   const double row_px = target.vh / (200.0 * heighten);
   const double stroke = std::max(1.25, 0.6 * row_px) / row_px;  // in rows
-  auto line = [&](V3 a, V3 b) {
+  auto line = [&](V3 a, V3 b, double unit) {
     const double zmin = 1e-4 * std::max({std::fabs(a.z), std::fabs(b.z), 1e-6});
     if (a.z < zmin && b.z < zmin) return;
     if (a.z < zmin) std::swap(a, b);
@@ -735,7 +745,8 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     const double nx = -dy * w * 2 / target.vw, ny = dx * w * 2 / target.vh;     // across
     const double q[4][2] = {{ax - ex - nx, ay - ey - ny}, {ax - ex + nx, ay - ey + ny},
                             {bx + ex + nx, by + ey + ny}, {bx + ex - nx, by + ey - ny}};
-    for (int i : {0, 1, 2, 0, 2, 3}) clip_point(q[i][0], q[i][1]);
+    for (int i : {0, 1, 2, 0, 2, 3})
+      clip_point(q[i][0], q[i][1], (i < 2 ? a.z : b.z) * unit);
   };
 
   std::vector<V3> v;
@@ -758,8 +769,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
         // pass behind the eye)
         triangulate(v, flat, tris);
         for (int i : tris) s.push(v[size_t(i)].x, v[size_t(i)].y, v[size_t(i)].z);
-        // Preserve the painter pass verbatim. Only actual triangles have
-        // meaningful depth, unlike the screen-space strokes added below.
+        // The polygon vertices already include the eye offset.
         if (!buildings.empty() && p.unit > 0)
           for (size_t i = start; i < s.buf.size(); ++i) occluders.push_back(s.buf[i] * p.unit);
         s.stats.triangles += int(tris.size() / 3);
@@ -779,7 +789,8 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
         if (front) {
           const double dx = (x1 - x0) / px, dy = (y1 - y0) / py;
           if (dx <= 1.0 && dy <= 1.0) {
-            quad((x0 + x1) / 2, (y0 + y1) / 2, 0.5 * px * std::max(dx, 1.0), 0.5 * py * std::max(dy, 1.0));
+            quad((x0 + x1) / 2, (y0 + y1) / 2, 0.5 * px * std::max(dx, 1.0), 0.5 * py * std::max(dy, 1.0),
+                 v[0].z * p.unit);
           } else if (dx <= 1.0 || dy <= 1.0) {
             if (dy > dx) {  // tall: from the lowest to the highest vertex
               lo = hi = 0;
@@ -788,13 +799,13 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
                 if (v[i].y / v[i].z > v[hi].y / v[hi].z) hi = i;
               }
             }
-            line(v[lo], v[hi]);
+            line(v[lo], v[hi], p.unit);
           }
         }
         break;
       }
       case Prim::Line:
-        if (v.size() == 2) line(v[0], v[1]);
+        if (v.size() == 2) line(v[0], v[1], p.unit);
         break;
       case Prim::Point:
       case Prim::Disc: {
@@ -802,20 +813,21 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
         // pixel centre: column 159 - 160 x/z, row 90 - 90 y/z (one row
         // below a polygon vertex)
         double cx = -v[0].x / v[0].z - half, cy = 0.105 + 0.9 * v[0].y / v[0].z - py;
+        const double depth = v[0].z * p.unit;
         if (p.kind == Prim::Disc) {
           const int seg = 32;
           const double r = double(p.radius);
           for (int i = 0; i < seg; ++i) {
             const double a0 = 2 * std::numbers::pi * i / seg,
                          a1 = 2 * std::numbers::pi * (i + 1) / seg;
-            clip_point(cx, cy);
-            clip_point(cx + r * px * std::cos(a0), cy + r * py * std::sin(a0));
-            clip_point(cx + r * px * std::cos(a1), cy + r * py * std::sin(a1));
+            clip_point(cx, cy, depth);
+            clip_point(cx + r * px * std::cos(a0), cy + r * py * std::sin(a0), depth);
+            clip_point(cx + r * px * std::cos(a1), cy + r * py * std::sin(a1), depth);
           }
         } else {
           if (p.w == 2) cx -= 0.5 * px;  // columns x-1 and x
           if (p.h == 2) cy += 0.5 * py;
-          quad(cx, cy, 0.5 * px * p.w, 0.5 * py * p.h);
+          quad(cx, cy, 0.5 * px * p.w, 0.5 * py * p.h, depth);
         }
         break;
       }

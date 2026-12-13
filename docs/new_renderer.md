@@ -150,7 +150,7 @@ building at sea level. Blank lines and comments starting with # are fine.
 ### Combining painter order and depth
 
 The original stencil pass runs unchanged. Before resolving the palette,
-a depth-only pass replays captured polygon triangles with known units.
+a depth-only pass replays captured geometry with known units.
 Multiplying each eye-relative vertex by Prim::unit puts all objects on
 one scale without changing x/w or y/w. The window projection includes
 camera.scale[2] in w. The eye projection already cancels this factor.
@@ -163,10 +163,14 @@ world-to-view matrix as water. Each passing fragment writes depth and
 replaces all four stencil bits. The normal palette and cockpit passes
 follow. This preserves drawing tricks between original primitives.
 
-The depth reconstruction is approximate. It treats even partial plane
-operations on captured polygons as opaque and excludes strokes, points,
-discs and polygons without scale. A distant building can therefore
-cover fine detail such as parts of the original control tower cab.
+The painter pass expands strokes in screen space at unit depth. To
+recover their depth, multiply each expanded corner by its endpoint's
+view Z and the primitive unit. Points and discs use the centre depth.
+The original control tower cab uses lines for its supports. A far wall
+shows through the gaps between them while a near wall hides them.
+
+Depth reconstruction still treats partial plane operations as opaque
+and excludes primitives without a known scale.
 The original object selection, BSP traversal and LOD still run on the
 shadow machine. See [mesh format](mesh_format.md) for the model streams.
 
