@@ -140,6 +140,11 @@ fullscreen, **Pause** fast-forward, **F12** captures the mouse
 The debug menu has a two-page control reference (**H** on keyboard, **Y** on
 gamepad); Left/Right switches between original Amiga keys and gamepad bindings.
 
+With `--renderer new` outside VR, press **End** during flight to pause
+and [fly a free camera](docs/new_renderer.md#free-camera). Look with the
+mouse or arrows, move with **WASD**, rise with **E** and descend with **Q**.
+**Tab** isolates mapped scenery. **End** or **Esc** resumes the flight.
+
 ### Game controller
 
 The original Amiga game only supports a **digital** joystick (four

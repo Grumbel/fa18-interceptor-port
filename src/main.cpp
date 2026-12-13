@@ -5,6 +5,7 @@
 #include "native/game_state.hpp"
 #include "render/gl_scene.hpp"
 #include "render/flight.hpp"
+#include "render/free_camera.hpp"
 #include "render/shadow.hpp"
 #include "render/vr.hpp"
 #include "native/terrain.hpp"
@@ -159,6 +160,7 @@ public:
   uint64_t new_presents = 0, new_flight_presents = 0;
   uint64_t new_build_ticks = 0, new_draw_ticks = 0;  // shadow / OpenGL time of the 3D pictures
   render::Frame new_frame;
+  std::array<bool, SDL_NUM_SCANCODES> camera_keys{};
   std::vector<uint32_t> new_overlay;
   std::vector<uint32_t> new_hud;  // --vr: the HUD's symbols, apart from the cockpit
   // --vr: the pictures go to a head-mounted display (render::Vr); the
@@ -343,6 +345,14 @@ public:
         case SDL_KEYUP: {
           bool down = e.type == SDL_KEYDOWN;
           SDL_Scancode sc = e.key.keysym.scancode;
+          if (camera_keys[sc]) {
+            if (!down) camera_keys[sc] = false;
+            break;
+          }
+          if (sc == SDL_SCANCODE_END && down && !e.key.repeat && new_renderer && !vr_on && new_in_flight()) {
+            inspect_scene();
+            break;
+          }
           // Ctrl+B gates the original blitter; Ctrl+Shift+B hides all
           // bitplanes; Ctrl+Alt+B cycles read-only region-specific masks.
           // Remember the down event in case Ctrl is released before B.
@@ -1798,6 +1808,97 @@ public:
     if (!bitmap) new_draw_overlays();
     return true;
   }
+  // Pause at a presentation boundary. Camera input never advances the
+  // simulation or enters its input queue.
+  void inspect_scene() {
+    render::Shadow::View view;
+    render::Frame frame;
+    if (!shadow.build(1.f, view, frame)) return;
+    const auto start = frame.camera;
+    render::FreeCamera camera(start);
+    uint32_t palette[16]{};
+    if (const auto* rows = machine->frame_row_pal())
+      std::copy_n(rows + 20 * 32, 16, palette);
+    if (audio_dev) SDL_PauseAudioDevice(audio_dev, 1);
+    const bool grabbed = mouse_grab;
+    set_grab(true);
+    bool active = true, mapped_only = false;
+    const auto freq = SDL_GetPerformanceFrequency();
+    auto last = SDL_GetPerformanceCounter();
+    while (active && !quit) {
+      SDL_Event event;
+      while (active && SDL_PollEvent(&event)) {
+        if (event.type == SDL_QUIT) quit = true;
+        if (event.type == SDL_MOUSEMOTION)
+          camera.look(10. * event.motion.xrel, 10. * event.motion.yrel);
+        if (event.type == SDL_MOUSEWHEEL)
+          camera.speed = std::clamp(camera.speed * std::pow(1.5, event.wheel.y), 1., 5000.);
+        if (event.type == SDL_MOUSEBUTTONUP) {
+          if (event.button.button == SDL_BUTTON_LEFT) machine->mouse_button(0, false);
+          if (event.button.button == SDL_BUTTON_RIGHT) machine->mouse_button(1, false);
+        }
+        if (event.type != SDL_KEYDOWN && event.type != SDL_KEYUP) continue;
+        const auto key = event.key.keysym.scancode;
+        if (event.type == SDL_KEYUP) {
+          // A game key held when entering still needs its release.
+          if (!camera_keys[key] && amiga_rawkey(key) >= 0)
+            machine->key_event(uint8_t(amiga_rawkey(key)), false);
+          camera_keys[key] = false;
+          continue;
+        }
+        if (event.key.repeat) continue;
+        camera_keys[key] = true;
+        if (key == SDL_SCANCODE_END || key == SDL_SCANCODE_ESCAPE) active = false;
+        if (key == SDL_SCANCODE_TAB) mapped_only = !mapped_only;
+        if (key == SDL_SCANCODE_R) camera = render::FreeCamera(start);
+        if (key == SDL_SCANCODE_F4 && (event.key.keysym.mod & KMOD_ALT)) quit = true;
+      }
+      if (!active || quit) break;
+      const auto now = SDL_GetPerformanceCounter();
+      const double dt = std::min(0.1, double(now - last) / double(freq));
+      last = now;
+      const auto* keys = SDL_GetKeyboardState(nullptr);
+      camera.look(7200 * dt * (keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT]),
+                  7200 * dt * (keys[SDL_SCANCODE_DOWN] - keys[SDL_SCANCODE_UP]));
+      const double speed = camera.speed * (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT] ? 10 : 1);
+      camera.move(keys[SDL_SCANCODE_W] - keys[SDL_SCANCODE_S],
+                  keys[SDL_SCANCODE_D] - keys[SDL_SCANCODE_A],
+                  keys[SDL_SCANCODE_E] - keys[SDL_SCANCODE_Q], dt * speed);
+      int dw, dh;
+      SDL_GL_GetDrawableSize(win, &dw, &dh);
+      const auto centre = render::GlScene::centre_4x3(dw, dh);
+      const auto area = widescreen ? render::GlScene::wide_area(dw, dh) : centre;
+      if (centre.w <= 0) { SDL_Delay(20); continue; }
+      view.widen = float(area.w) / float(centre.w);
+      view.spectator = &camera.eye;
+      if (mapped_only) {
+        frame.camera = camera.eye;
+        frame.widen = view.widen;
+        frame.prims.clear();
+        frame.verts.clear();
+      } else if (!shadow.build(1.f, view, frame)) {
+        break;
+      }
+      char title[256];
+      std::snprintf(title, sizeof(title),
+                    "Free camera [%s]  X %.0f  Z %.0f  altitude %.1f m  %.0f m/s  |  Tab layers  R reset  End resume",
+                    mapped_only ? "map only" : "full", camera.eye.x / 256, camera.eye.z / 256,
+                    camera.eye.y / render::kUnitsPerMetre, speed);
+      SDL_SetWindowTitle(win, title);
+      gls.begin(dw, dh);
+      gls.draw_scene(frame, palette, area);
+      SDL_GL_SwapWindow(win);
+      if (!SDL_GL_GetSwapInterval()) {
+        const double ms = 1000. * double(SDL_GetPerformanceCounter() - now) / double(freq);
+        if (ms < 8.) SDL_Delay(uint32_t(8. - ms));
+      }
+    }
+    SDL_SetWindowTitle(win, window_title());
+    set_grab(grabbed);
+    if (audio_dev) SDL_PauseAudioDevice(audio_dev, 0);
+    next_frame = SDL_GetPerformanceCounter();
+  }
+
   bool new_draw(const uint32_t* fb, float sub) {
     if (vr_on && vr_picture(fb, sub)) return true;
     if (!new_in_flight()) {
@@ -2312,6 +2413,7 @@ void usage() {
           "  --renderer R     original: the Amiga picture as-is\n"
           "                   new:      OpenGL at the window's resolution and the display's\n"
           "                             frame rate, widescreen; the game itself is unchanged\n"
+          "                             End pauses flight for the free camera (non-VR)\n"
           "                   hires:    software upscaling of the original renderer\n"
           "  --render-fps N   'new': pictures per second without vsync (120, 180, 240)\n"
           "  --vr             'new' on a head-mounted display (OpenXR); Ctrl+R looks\n"

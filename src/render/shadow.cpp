@@ -930,7 +930,9 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
       widen = std::clamp(double(view.tan_h) * double(cam.scale[0]) / sz, 0.25, 16.0);
       heighten = std::clamp(double(view.tan_v) * double(cam.scale[1]) / sz, 0.25, 16.0);
     }
-    if (interpolate || widen != 1.0 || heighten != 1.0 || view.head) {
+    if (view.spectator)
+      for (int i = 0; i < 9; ++i) rot.m[i] = view.spectator->rot[size_t(i)];
+    if (interpolate || widen != 1.0 || heighten != 1.0 || view.head || view.spectator) {
       // The matrix the original code culls and transforms with: the exact
       // rotation, row-scaled and rounded like its own.
       for (int r = 0; r < 3; ++r)
@@ -942,7 +944,22 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
         }
     }
     sub_2f4a6();
-    if (interpolate) {
+    if (view.spectator) {
+      // Keep the snapshot's sector origin for its local object records.
+      // The scene also reads the absolute eye and a reduced precision
+      // copy of the negative local eye (camera_position at $2f4a6).
+      const auto& eye = *view.spectator;
+      const double position[] = {eye.x, eye.y, eye.z};
+      const int origin[] = {cam.sector[0], 0, cam.sector[1]};
+      for (uint32_t i = 0; i < 3; ++i) {
+        const auto absolute = uint32_t(std::llround(position[i]));
+        const auto neg = int32_t(uint32_t(origin[i]) * 4194304u - absolute);
+        sm.w32(0x5ad74 + 4 * i, absolute);
+        sm.w32(0x5ad5a + 4 * i, uint32_t(neg));
+        sm.w16(0x5ad6a + 2 * i, uint16_t(neg >> 8));
+        if (i == 1) sm.w32(0x5ad70, uint32_t(neg >> 8));
+      }
+    } else if (interpolate) {
       // Camera position between the two frames, in the newest frame's sector.
       int32_t neg[3];
       for (int i = 0; i < 3; ++i) {
@@ -987,7 +1004,7 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
     cap.on = false;
     scene_cam = read_camera(sm);
     t_scene = Clock::now();
-    if (overlay_enabled) {
+    if (overlay_enabled && !view.spectator) {
       // The 2D drawing of this frame, twice: once on a cleared view and
       // once on a view of all ones.  A pixel that comes out the same was
       // drawn; one that keeps the fill is left to the 3D view.

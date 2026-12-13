@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "render/flight.hpp"
+#include "render/free_camera.hpp"
 
 #include <cmath>
 #include <iostream>
@@ -23,6 +24,22 @@ int main() {
   // The shorter arc from 359 to 1 degrees passes through north.
   if (!sample(12) || frame.game_frame != 14 || std::abs(eye.x - 104) > 1e-6 || std::abs(eye.y - 1482) > 1e-6 ||
       std::abs(eye.z - 5426) > 1e-6 || std::abs(eye.rot[8] - 1) > 1e-6) return 1;
+
+  // Positive camera X points left. A right turn followed by forward
+  // motion therefore decreases world X. Diagonal speed stays constant.
+  Camera start;
+  start.y = 100 * kUnitsPerMetre;
+  FreeCamera spectator(start);
+  spectator.look(7200, 0);
+  spectator.move(1, 0, 0, 50);
+  if (std::abs(spectator.eye.x / kUnitsPerMetre + 50) > 1e-4 ||
+      std::abs(spectator.eye.z) > 1e-4) return 1;
+  spectator.move(0, 1, 1, 20);
+  if (std::abs(std::hypot(spectator.eye.y - start.y, spectator.eye.z) / kUnitsPerMetre - 20) > 1e-4)
+    return 1;
+  spectator.look(0, 14400);
+  spectator.move(1, 0, 0, 200);
+  if (spectator.eye.y != kUnitsPerMetre || spectator.eye.rot[7] > -0.99f) return 1;
 
   terrain::Terrain source, loaded;
   source.far[2][4].polys.push_back({{{-100, 8}, {20, 8}, {20, -7}}});

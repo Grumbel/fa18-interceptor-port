@@ -45,6 +45,8 @@ class Shadow {
     // Window: `widen` >= 1 extends the horizontal field of view the original
     // code culls against (widescreen); the 4:3 centre keeps its geometry.
     float widen = 1;
+    // Detached debug camera. Only the presentation copy sees this pose.
+    const Camera* spectator = nullptr;
     // Headset: the head's rotation relative to the game's view direction
     // (row-major, x left, y up, z forward; game view -> head) and the
     // tangents of the half angles of a symmetric frustum around the head's

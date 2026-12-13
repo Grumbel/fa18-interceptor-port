@@ -8,6 +8,39 @@ rate, widescreen, with the game itself unchanged (same RAM hashes as
 The [renderer audit](renderer_audit.md) measures the remaining dependence
 on original draw routines and defines a standalone playback test.
 
+## Free camera
+
+Press **End** in flight with `--renderer new` on a desktop display.
+The simulation and audio pause. The camera starts at the latest flight
+view with the horizon levelled. The cockpit and HUD disappear. The window
+title reports X and Z in world-file units, altitude in metres and speed
+in metres per second.
+
+| Input | Action |
+|---|---|
+| Mouse or arrows | Look around |
+| W / S | Fly forward / backward along the viewing direction |
+| A / D | Strafe left / right |
+| E / Q | Rise / descend vertically |
+| Wheel | Adjust speed from 1 to 5,000 m/s (initially 100) |
+| Hold Shift | Multiply speed by ten |
+| Tab | Switch between the full view and independent map layers |
+| R | Reset position, orientation and speed |
+| End or Esc | Return to flight and restore the previous mouse grab |
+
+The full view rebuilds the scene on the shadow machine at the detached
+eye. Object selection can still depend on the aircraft's sector, heading
+and current flight view. For long trips, use **Tab** to inspect terrain
+and mapped objects alone. This skips shadow traversal while moving and
+uses the frozen flight palette and backdrop. The renderer still honours
+startup options such as `--original-scenery`, which removes the independent
+map placements. The camera passes through geometry and stops one metre
+above sea level. VR keeps its existing headset controls.
+
+Run `tests/check_free_camera.sh ORIGINAL.adf [fa18]` with Xvfb and xdotool
+to exercise the shortcut, movement, layer switch, reset and return,
+then compare RAM histories with an uninterrupted flight.
+
 ## Where the scene comes from
 
     ./build/fa18 --renderer new --haze ORIGINAL.adf
