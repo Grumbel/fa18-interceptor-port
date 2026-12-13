@@ -9,6 +9,7 @@
 // are captured as polygons, lines and points in object space.
 #pragma once
 
+#include "model_animation.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -31,6 +32,7 @@ struct Prim {
   }
   std::vector<Vec3> v;
   bool ground_shadow = false;  // $33936 projects onto the ground, outside the body
+  animation::Condition condition{};
 };
 
 struct Lod {
@@ -54,7 +56,7 @@ struct Model {
 };
 
 // Decode all models of the type table from the hunk executable.
-std::vector<Model> load_models(const std::vector<uint8_t>& exe);
+std::vector<Model> load_models(const std::vector<uint8_t>& exe, bool animated = false);
 
 using DrawTextFn = void (*)(std::vector<uint32_t>&, int, int, int, int,
                             const std::string&, int, uint32_t);

@@ -11,9 +11,9 @@
 int main() {
   using namespace render;
   std::ostringstream log;
-  log << "fa18-flight 3\n";
+  log << "fa18-flight 4\n";
   write_sample(log, {10, 100, 200, 300, 0, 28720, 0, 17,
-                     {{3, -7, 100, 200, 300, 0, 28720, 0}, {4, -2, 20, 0, 0, 0, 0, 0}}});
+                     {{3, -7, 100, 200, 300, 0, 28720, 0, 0xe0}, {4, -2, 20, 0, 0, 0, 0, 0}}, -1, 0, 9});
   write_sample(log, {14, 108, 204, 312, 0, 80, 0, 17,
                      {{4, -3, 500, 0, 0, 0, 0, 0}, {3, -7, 200, 300, 400, 0, 80, 0}}});
   write_sample(log, {18, 108, 204, 312, 0, 80, 0, 48});
@@ -28,7 +28,7 @@ int main() {
   if (!sample(12) || frame.game_frame != 14 || std::abs(eye.x - 104) > 1e-6 || std::abs(eye.y - 1482) > 1e-6 ||
       std::abs(eye.z - 5426) > 1e-6 || std::abs(eye.rot[8] - 1) > 1e-6) return 1;
 
-  if (frame.objects.size() != 2 || frame.objects[0].x != 150 ||
+  if (frame.objects.size() != 2 || frame.phase != 9 || frame.objects[0].animation != 0xe0 || frame.objects[0].x != 150 ||
       std::abs(frame.objects[0].axes[8] - 1) > 1e-6 ||
       frame.objects[1].model != -2 || frame.objects[1].x != 20 ||
       !sample(14) || frame.objects[0].model != -3 || !sample(18) || !frame.objects.empty()) return 1;

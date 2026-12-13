@@ -91,12 +91,14 @@ the model's altitude cutoff. Elevated decks and the original visibility
 gates are still approximations. Re-export older scenery to separate
 these polygons from the aircraft.
 
-See [model animation](model_animation.md) for the original gear,
-afterburner and carrier radar selectors and a reproducible state trace.
-
-These are rigid models at their nearest decoded detail level. Animated
-parts and damage variants can differ from the original. Use
-`--original-scenery` to compare with the game's model selection.
+The nearest detail level retains conditional drawing batches. The
+decoder replays the original polygon handlers on private memory at
+load time. At presentation, each instance selects its own gear stage,
+exhaust, damage and deployment state. Rotating assemblies on ships
+and tower type 87 use the game clock and the eye position. See
+[model animation](model_animation.md) for the original selectors,
+remaining limits and a reproducible state trace. Use
+`--original-scenery` for the game's own selection and drawing.
 
 ### Mapped scenery
 

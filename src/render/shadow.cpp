@@ -931,6 +931,7 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
     sub_4217c();
     cam = read_camera(sm);
     // Match the newer snapshot's slots when suppressing captured geometry.
+    out.phase = Ram{cur.image.ram}.w(0x5abd2) & 15;
     out.objects.clear();
     for (const auto& o : cur.objects) {
       if (o.slot == cur.player && !cam.external && !view.spectator) continue;

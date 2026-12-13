@@ -77,27 +77,47 @@ $4f61e) has a second table at $4f126 with the same layout, starting
 at vertex offset $168. Both tables were checked in the executable.
 The similarly named animation op $118 reads a different record pool.
 
-## Where the independent renderer loses state
+## Independent renderer
 
-1. `mesh_viewer.cpp` clears the temporary 512-byte record and sets
-   its active flag. The shared ops run once against this synthetic
-   state. Gear starts down, afterburner off, and the radar selector
-   has no live clock.
-2. `sample_objects` and `object_pose` carry identity and rigid pose.
-   The shadow machine still has the game RAM, but the independent
-   object list and recorded flight samples lack these selectors.
-3. In `gl_scene.cpp`, a cached mesh marks its slot in `replaced_types`.
-   The primitive loop then discards the original capture for that
-   entire slot, including any animated parts. Compare with
-   `--renderer new --original-scenery` from an original external view.
+At startup `GlScene::load_scenery` requests an animated decode. The
+mesh viewer still requests a single pose. In animated mode the decoder
+follows the same polygon lists, recording the selectors reached on the
+path to each primitive. A new selector queues replays with its other
+possible values. Each replay starts from a private copy of the image
+and emits only paths that consume all its nonzero fields. Conditions
+reset at list boundaries. This lets independent lists share the body
+geometry across poses. The cache keeps type identity and includes
+the condition when merging primitives.
 
-For a future implementation, keep list boundaries and reuse the
-existing op handlers with per-snapshot state. Carry the stage and
-burner flag per slot and the frame phase once per snapshot, including
-flight recordings. Interpolate rigid pose separately. Evaluate facing
-after the view is known. Keep replacement atomic per slot to avoid
-drawing both versions. Compare against original captures at each
-stage, both throttle states and all phases from opposite sides.
+| Bits in the batch condition | Input |
+|---|---|
+| 0–3 | R+124 low nibble, values above 6 select the default branch |
+| 4–6 | Gear stage, clamped to 6 |
+| 7 | R+2 word bit 3 |
+| 8–11 | Frame phase, shared by every instance |
+| 12–14 | Hook stage from $5ab3f, 0–5 |
+| 15 | Back side of the rotating assembly's local plane |
+| 16–18 | Dispatch sequence, in countdown order from 5 or more through negative, plus S12's special zero state |
+
+For the radar and tower the decoder evaluates both outcomes of
+$32ad2. It saves the plane through the three inputs, scaling its
+constant to local world units. The renderer transforms the eye into
+the instance's frame and tests the plane there. It selects batches
+before drawing, including for the separate eyes in VR. The simulated
+clock and object fields come from the snapshot, independently of
+pose interpolation. [Flight and scenery version 4](renderer_audit.md)
+carry the state and conditional batches into offline playback.
+
+Run `tests/check_model_animation.sh ORIGINAL.adf` for live state,
+exported phase coverage and fixed-camera playback comparisons.
+Re-export old assets to see animation. With `--original-scenery` the
+shadow machine's original draw path remains available for comparison.
+
+The independent path still uses nearest detail, walks both sides of
+ordinary visibility trees and approximates facing outside the rotating
+assemblies. It does not emulate all damage, explosion or small-record
+effects. In particular $335f8 uses a different pool. The conditional
+batches cover the selectors listed here, not arbitrary 68000 routines.
 
 ## Reproducing the state trace
 
@@ -133,8 +153,8 @@ script frames. The frame numbers describe this run only.
 | 4350 | 00 | 0000 | 77 |
 
 This replay verifies the aircraft state producers. The drawing paths
-above come from the relocated model data and handler code. External
-view pixel comparisons and a live carrier sweep remain unverified.
+above come from the relocated model data and handler code. Pixel parity with
+the original external view and a live carrier sweep remain unverified.
 
 ## What a general decoder can recover
 
@@ -173,15 +193,3 @@ S12's $36ac6 also tests the low nibble of R+124 at zero and sets
 bit 0 there for positive R+76. These branches live outside the mesh.
 Running a draw entry against live RAM merely to discover a variant
 could change simulation state. Use the shadow copy for such calls.
-
-### Decoder boundary
-
-Parse the relocated tables, mesh headers, plane trees and list references.
-Keep list addresses and the original stream available for evaluation.
-Use the shared handlers to follow reachable instructions with the
-current type, record, clock, distance and facing tests. Scanning for
-op-shaped words also finds operands. A useful audit logs the entry,
-list address, A2 before and after each op, and emitted primitives.
-Compare these traces with original draws before caching any branches.
-A static placement can require evaluation even when its transform
-never changes.

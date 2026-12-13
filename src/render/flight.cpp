@@ -18,6 +18,8 @@ void write_sample(std::ostream& out, const FlightSample& s) {
   for (const auto& o : s.objects)
     out << ' ' << o.slot << ' ' << o.model << ' ' << o.x << ' ' << o.y << ' ' << o.z
         << ' ' << o.pitch << ' ' << o.heading << ' ' << o.bank;
+  out << ' ' << s.phase << ' ' << s.player_animation;
+  for (const auto& o : s.objects) out << ' ' << o.animation;
   out << '\n';
 }
 
@@ -34,6 +36,7 @@ MovingObject object_pose(const ObjectSample& a, const std::vector<ObjectSample>&
   MovingObject o{a.slot, a.model, std::lerp(double(a.x), double(b.x), t),
                  std::lerp(double(a.y), double(b.y), t), std::lerp(double(a.z), double(b.z), t), {}};
   std::copy_n(rot.m, 9, o.axes.begin());
+  o.animation = a.animation;
   return o;
 }
 
@@ -60,7 +63,7 @@ bool sample_flight(std::istream& in, double frame, Frame& out, bool chase) {
   std::string header;
   if (!std::getline(in, header) || !std::isfinite(frame)) return false;
   const int version = header == "fa18-flight 1" ? 1 : header == "fa18-flight 2" ? 2 :
-                      header == "fa18-flight 3" ? 3 : 0;
+                      header == "fa18-flight 3" ? 3 : header == "fa18-flight 4" ? 4 : 0;
   if (!version || (chase && version < 3)) return false;
   FlightSample a{}, b{};
   bool first = true;
@@ -87,6 +90,11 @@ bool sample_flight(std::istream& in, double frame, Frame& out, bool chase) {
         seen[size_t(o.slot)] = true;
       }
     }
+    if (version >= 4) {
+      auto state = [&](uint32_t& v) { return (in >> v) && !(v & ~0x770ffu); };
+      if (!(in >> b.phase) || b.phase > 15 || !state(b.player_animation)) return false;
+      for (auto& o : b.objects) if (!state(o.animation)) return false;
+    }
     if (double(b.frame) >= frame) {
       double t = 0;
       if (double(b.frame) == frame) {
@@ -97,6 +105,7 @@ bool sample_flight(std::istream& in, double frame, Frame& out, bool chase) {
       }
       out = Frame{};
       out.game_frame = b.frame;
+      out.phase = a.phase;
       out.camera = forward_view(a, b, t);
       for (const auto& o : a.objects) out.objects.push_back(object_pose(o, b.objects, t));
       if (chase) {
@@ -107,6 +116,7 @@ bool sample_flight(std::istream& in, double frame, Frame& out, bool chase) {
                             std::lerp(double(a.x), double(b.x), t), std::lerp(double(a.y), double(b.y), t),
                             std::lerp(double(a.z), double(b.z), t), {}};
         std::copy(eye.rot.begin(), eye.rot.end(), player.axes.begin());
+        player.animation = a.player_animation;
         out.objects.push_back(player);
         // Keep the debug camera in the aircraft frame through rolls.
         auto offset = [&](size_t i) {

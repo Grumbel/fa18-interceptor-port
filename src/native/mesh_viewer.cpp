@@ -88,6 +88,26 @@ class Decoder {
     env_.on_call = [this](uint32_t addr) { on_call(addr); };
   }
 
+  // Compile only the branches reached by the model. Independent lists
+  // (gear, engine, hook...) need a sum of variants, not a Cartesian product.
+  Lod animated(uint32_t entry, int slot) {
+    pending_ = {0};
+    compiling_ = true;
+    Lod result;
+    std::set<uint32_t> done;
+    while (!pending_.empty()) {
+      state_ = *pending_.begin();
+      pending_.erase(pending_.begin());
+      if (!done.insert(state_).second) continue;
+      auto part = decode(entry, slot, 0);
+      if (!state_) result = std::move(part);
+      else for (auto& prim : part.prims) result.prims.push_back(std::move(prim));
+    }
+    compiling_ = false;
+    state_ = 0;
+    return result;
+  }
+
   // entry: 20-byte type record (draw routine, model base, LOD list ...);
   // slot: its type index ($5acac), also the scenario record for templates.
   Lod decode(uint32_t entry, int slot, int distance) {
@@ -151,6 +171,30 @@ class Decoder {
   uint32_t base_ = 0, mesh_ = 0;
   uint8_t flags_ = 0;
   bool flat_ = false;
+  bool compiling_ = false;
+  uint32_t state_ = 0, dispatch_ = 0;
+  animation::Condition condition_;
+  std::set<uint32_t> pending_;
+
+  void select(uint32_t field, unsigned count) {
+    if (!compiling_ || !capture_ || (condition_.mask & field)) return;
+    // Replay the prefix once per possible operand. A replay emits only
+    // paths using all its nonzero fields, so common prefixes occur once.
+    const uint32_t step = field & (0u - field);
+    for (unsigned i = 1; i < count; ++i)
+      pending_.insert((state_ & condition_.mask) | (i * step));
+    condition_.mask |= field;
+    condition_.value = state_ & condition_.mask;
+  }
+
+  void facing_plane() {
+    const auto a = obj(0x61288), b = obj(0x6128e), c = obj(0x61294);
+    const double x = b.x-a.x, y = b.y-a.y, z = b.z-a.z;
+    const double u = c.x-a.x, v = c.y-a.y, w = c.z-a.z;
+    auto& p = condition_.plane;
+    p = {y*w-z*v, z*u-x*w, x*v-y*u, 0};
+    p[3] = p[0]*a.x + p[1]*a.y + p[2]*a.z;
+  }
 
   void note(const std::string& s) {
     if (!capture_ || !lod_) return;
@@ -174,7 +218,9 @@ class Decoder {
 
   void emit(Prim::Kind kind, std::vector<Vec3> v, bool line) {
     if (!capture_) return;
+    if (compiling_ && state_ != condition_.value) return;
     Prim p;
+    if (compiling_) p.condition = condition_;
     p.kind = kind;
     p.v = std::move(v);
     uint16_t col = rd16(0x5ac4c);
@@ -226,7 +272,17 @@ class Decoder {
         visible();
         break;
       }
-      case 0x32ad2:                               // facing test: always front
+      case 0x32ad2:
+        // The rotating assemblies use a three-point test for either
+        // draw order ($3369a) or the back colour of a quad ($33792).
+        if (compiling_ && (condition_.mask & animation::Phase) &&
+            (op_addr_ == 0x3369a || op_addr_ == 0x33792)) {
+          select(animation::Back, 2);
+          facing_plane();
+          D(0) = (state_ & animation::Back) ? 1 : 0;
+          flags(D(0), 16);
+          break;
+        }
         // $32adc reads a plane offset from the stream for colour bits 12/13
         if (!(lo(7) & 0x0c00) && (lo(7) & 0x3000)) A(2) += 2;
         setw(7, 0);
@@ -255,6 +311,13 @@ class Decoder {
     A(6) = FRAME;
     A(7) = STACK;
     op_addr_ = addr;
+    switch (addr) {
+      case 0x33674: case 0x33682: select(animation::Phase, 16); break;
+      case 0x35054: case 0x350a2: select(animation::Damage, 7); break;
+      case 0x350cc: select(animation::Burner, 2); break;
+      case 0x350f2: select(animation::Hook, 6); break;
+      case 0x35118: case 0x3513a: select(animation::Gear, 7); break;
+    }
     if (capture_ && std::getenv("FA18_MESH_OPS")) std::fprintf(stderr, "meshop %x off %x\n", addr, off);
     if (addr == 0x335f8) note("animation state of op $335f8 unknown (state 0)");
     fn();
@@ -531,6 +594,26 @@ class Decoder {
     wr16(0x5acae, rec - SCENARIO);
     for (uint32_t a = 0; a < 512; a += 2) wr16(rec + a, 0);
     wr16(rec, 0x40);                              // record active
+    condition_ = {};
+    dispatch_ = 0;
+    if (compiling_) {
+      wr8(rec + 124, state_ & 0x7f);
+      wr16(rec + 2, (state_ & animation::Burner) ? 8 : 0);
+      wr16(0x5abd2, (state_ & animation::Phase) >> 8);
+      wr8(0x5ab3f, (state_ & animation::Hook) >> 12);
+      // $36a26 / $36ac6 select a complete stream before $31c9c.
+      if (fn == 0x36a26 || fn == 0x36ac6) {
+        constexpr uint32_t pod[] = {0x51810, 0x51830, 0x5183e, 0x51850, 0x5184c};
+        constexpr uint32_t rescue[] = {0x51ab6, 0x51ad6, 0x51ae4, 0x51af2, 0x51af2, 0x51ab2};
+        dispatch_ = animation::Sequence;
+        const auto index = (state_ & dispatch_) >> 16;
+        p = fn == 0x36a26 ? pod[index] : rescue[index];
+        if (!index) {
+          const unsigned count = fn == 0x36a26 ? std::size(pod) : std::size(rescue);
+          for (unsigned i = 1; i < count; ++i) pending_.insert(i << 16);
+        }
+      }
+    }
     wr16(0x5adb0, 0);
     wr32(0x5ad70, uint32_t(-100));  // camera a little above the ground
     wr16(0x61284, 0);
@@ -629,7 +712,10 @@ class Decoder {
       } else if (flat_ && (flags_ & 4)) {
         extra_runs_flat(a1, POOL + 6u * uint32_t(count));
       }
-      for (uint32_t l : lists) poly_list(l, distance);
+      for (uint32_t l : lists) {
+        condition_ = {dispatch_, state_ & dispatch_};
+        poly_list(l, distance);
+      }
     }
     capture_ = false;
     // The shadow is flat at the ground height the game passes in; put the
@@ -806,7 +892,7 @@ void count_prims(const Lod& l, int& polys, int& lines, int& points) {
 
 }  // namespace
 
-std::vector<Model> load_models(const std::vector<uint8_t>& exe) {
+std::vector<Model> load_models(const std::vector<uint8_t>& exe, bool animated) {
   std::vector<Model> models;
   std::vector<uint8_t> img;
   if (!relocate(exe, img)) return models;
@@ -823,7 +909,7 @@ std::vector<Model> load_models(const std::vector<uint8_t>& exe) {
     m.distant = is_distant_fn(m.draw_fn);
     std::set<std::pair<uint32_t, uint32_t>> seen;
     for (int d : dec.lod_distances(e)) {
-      Lod l = dec.decode(e, slot, d);
+      Lod l = animated && !d ? dec.animated(e, slot) : dec.decode(e, slot, d);
       if (l.mesh != 0 && l.mesh + 6 < img.size()) l.scale_shift = img[l.mesh + 6] & 15;
       if (l.mesh == 0 && l.prims.empty()) {
         m.cull_distance = std::min(m.cull_distance, d);
@@ -833,8 +919,9 @@ std::vector<Model> load_models(const std::vector<uint8_t>& exe) {
       m.lods.push_back(std::move(l));
     }
     if (m.lods.empty()) return;
-    // Several types share one model (same data, same result): list them once.
-    auto same = std::find_if(models.begin(), models.end(), [&](const Model& o) {
+    // The viewer merges identical geometry. Animated types keep their own
+    // identity because conditions can differ even with identical vertices.
+    auto same = animated ? models.end() : std::find_if(models.begin(), models.end(), [&](const Model& o) {
       return o.distant == m.distant && same_lods(o.lods, m.lods);
     });
     if (same != models.end()) same->types.push_back(label);

@@ -43,11 +43,14 @@ aircraft. The camera rides 42 metres behind and 9 metres above the
 aircraft in its local frame. It follows rolls and has no terrain
 collision. This view needs a version 3 recording with a player template.
 
-* `fa18-flight 3` rows contain frame, absolute X/Y/Z in world units,
+* `fa18-flight 4` rows contain frame, absolute X/Y/Z in world units,
   pitch, heading, bank (28,800 units per turn) and seat code. Version 3 adds
   the player slot and template ID (zero for unknown). Then come the
   object count and up to 16 groups of slot, negative template ID,
-  absolute X/Y/Z, pitch, heading and bank. The forward view omits
+  absolute X/Y/Z, pitch, heading and bank. Version 4 appends the
+  16-step frame phase, the player animation word and one animation
+  word per object in that order. The discrete values are held between
+  samples. Older recordings default to state zero. The forward view omits
   the player model. Version 1 rows end at the seat code. The adapter
   samples at $2112c before the simulation update, at most once per video
   frame. It never needs a rasterizer hook. Use one continuous flight per
@@ -56,10 +59,14 @@ collision. This view needs a version 3 recording with a player template.
   (N or F), tile row and column, vertex count and integer X/Z pairs in
   world units. The final line is `end`. The backend triangulates these in
   world space and selects the detailed near grid in the overlapping area.
-* `fa18-scenery 3` stores 95 static mesh types, 16 scenario templates
+* `fa18-scenery 4` stores 95 static mesh types, 16 scenario templates
   (IDs −1 through −16) and 496 map placements
   on the reference disk.
-  The reader also accepts version 1 static assets and version 2 models. The exporter uses the existing offline model
+  The reader also accepts versions 1–3. In version 4 a batch may
+  start with `when MASK VALUE NX NY NZ D`. The plane is evaluated in
+  local world units before comparing the masked state with VALUE.
+  See [model animation](model_animation.md) for the field layout.
+  The exporter uses the existing offline model
   decoder, which executes translated polygon handlers during export.
   It resolves pavement and paint colours and triangulates the nearest
   detail level once. Each `mesh TYPE BATCHES` contains batches of triangles

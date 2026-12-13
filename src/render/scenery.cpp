@@ -138,7 +138,7 @@ bool GlScene::load_scenery(const std::string& path, const std::vector<uint8_t>& 
   }
   std::vector<mesh_viewer::Model> models;
   if (std::any_of(placements.begin(), placements.end(), [](const Placement& b) { return b.type != 0; }))
-    models = mesh_viewer::load_models(exe);
+    models = mesh_viewer::load_models(exe, true);
   for (auto& model : models)
     if (!model.lods.empty() && layer_for(model.types.front()) == Layer::Road)
       build_roads(model.lods.front());

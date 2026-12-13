@@ -14,6 +14,7 @@ struct ObjectSample {
   int slot, model;
   int32_t x, y, z;
   int16_t pitch, heading, bank;
+  uint32_t animation = 0;
 };
 
 struct FlightSample {
@@ -23,6 +24,7 @@ struct FlightSample {
   int seat;
   std::vector<ObjectSample> objects{};
   int player_slot = -1, player_model = 0;
+  uint32_t phase = 0, player_animation = 0;
 };
 
 MovingObject object_pose(const ObjectSample& a, const std::vector<ObjectSample>& other, double t);

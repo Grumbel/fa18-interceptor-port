@@ -342,6 +342,7 @@ struct Batch {
   GLsizei count = 0;
   GLenum mode = GL_TRIANGLES;
   bool ground_shadow = false;
+  animation::Condition condition{};
 };
 
 struct StaticMesh {
@@ -360,7 +361,7 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer, bool distant) {
   std::vector<std::pair<double, double>> flat;
   std::vector<int> tris;
   using Vertices = std::vector<std::array<int32_t, 3>>;
-  std::set<std::tuple<mesh_viewer::Prim::Kind, uint8_t, Vertices>> seen;
+  std::set<std::tuple<mesh_viewer::Prim::Kind, uint8_t, animation::Condition, Vertices>> seen;
   for (const auto& p : lod.prims) {
     // The disk builds asphalt by setting bit 3 on land (4 -> 12),
     // then toggles bit 1 for the paint (12 -> 14). Resolve those pens
@@ -374,6 +375,8 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer, bool distant) {
       pen = 14;
     else if (p.mask != 15 || p.xr)
       continue;
+    auto condition = p.condition;
+    condition.plane[3] *= unit;
     // The offline walk follows both sides of visibility nodes. An
     // identical opaque primitive cannot pass GL_LESS a second time.
     // Pavement and paint have no depth writes, so keep their order intact.
@@ -381,7 +384,7 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer, bool distant) {
       Vertices key;
       key.reserve(p.v.size());
       for (const auto& q : p.v) key.push_back({q.x, q.y, q.z});
-      if (!seen.emplace(p.kind, pen, std::move(key)).second) continue;
+      if (!seen.emplace(p.kind, pen, condition, std::move(key)).second) continue;
     }
     // Some road lists reserve coincident vertices for runtime edits.
     if (layer == Layer::Road && std::all_of(p.v.begin(), p.v.end(), [&](const auto& q) {
@@ -401,10 +404,11 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer, bool distant) {
     const GLsizei count = GLsizei(result.vertices.size()) - first;
     if (!count) continue;
     if (!result.batches.empty() && result.batches.back().mode == mode &&
-        result.batches.back().op.set == pen && result.batches.back().ground_shadow == p.ground_shadow)
+        result.batches.back().condition == condition && result.batches.back().op.set == pen &&
+        result.batches.back().ground_shadow == p.ground_shadow)
       result.batches.back().count += count;
     else
-      result.batches.push_back({{pen, uint8_t(15 ^ pen)}, first, count, mode, p.ground_shadow});
+      result.batches.push_back({{pen, uint8_t(15 ^ pen)}, first, count, mode, p.ground_shadow, condition});
   }
   return result;
 }
@@ -576,11 +580,16 @@ bool GlScene::set_scenery(std::vector<Placement> placements, const std::array<bo
 // Store each model once in local world units. The viewer still performs
 // range selection, camera-relative transforms and depth testing per frame.
 bool GlScene::write_map_scenery(std::ostream& out) const {
-  out << "fa18-scenery 3\n" << std::setprecision(std::numeric_limits<double>::max_digits10);
+  out << "fa18-scenery 4\n" << std::setprecision(std::numeric_limits<double>::max_digits10);
   for (const auto& [type, mesh] : p_->meshes) {
     out << "mesh " << type << ' ' << mesh.batches.size() << '\n';
     for (const auto& b : mesh.batches) {
       const char kind = b.ground_shadow ? 'S' : b.mode == GL_TRIANGLES ? 'T' : b.mode == GL_LINES ? 'L' : 'P';
+      if (b.condition.mask) {
+        out << "when " << b.condition.mask << ' ' << b.condition.value;
+        for (double v : b.condition.plane) out << ' ' << v;
+        out << ' ';
+      }
       out << kind << ' ' << int(b.op.set) << ' ' << b.count << '\n';
       for (int i = 0; i < b.count; ++i) {
         const auto& v = mesh.vertices[size_t(b.first + i)];
@@ -599,7 +608,7 @@ bool GlScene::write_map_scenery(std::ostream& out) const {
 bool GlScene::read_map_scenery(std::istream& in) {
   std::string tag;
   int version;
-  if (!(in >> tag >> version) || tag != "fa18-scenery" || (version < 1 || version > 3)) return false;
+  if (!(in >> tag >> version) || tag != "fa18-scenery" || (version < 1 || version > 4)) return false;
   std::map<int, StaticMesh> meshes;
   std::vector<Placement> placements;
   std::array<bool, 128> mapped{};
@@ -630,6 +639,13 @@ bool GlScene::read_map_scenery(std::istream& in) {
     for (int i = 0; i < batches; ++i) {
       char kind;
       int pen, count;
+      animation::Condition condition;
+      if (version >= 4 && (in >> std::ws).peek() == 'w') {
+        std::string keyword;
+        if (!(in >> keyword >> condition.mask >> condition.value) || keyword != "when" ||
+            condition.mask > 0x7ffff || (condition.value & ~condition.mask)) return false;
+        for (double& v : condition.plane) if (!(in >> v) || !std::isfinite(v)) return false;
+      }
       if (!(in >> kind >> pen >> count) || pen < 0 || pen > 15 ||
           count <= 0 || count > remaining) return false;
       const bool shadow = kind == 'S' && type < 0 && version >= 3;
@@ -638,7 +654,7 @@ bool GlScene::read_map_scenery(std::istream& in) {
       remaining -= count;
       const GLenum mode = stride == 3 ? GL_TRIANGLES : stride == 2 ? GL_LINES : GL_POINTS;
       mesh.batches.push_back({{uint8_t(pen), uint8_t(15 ^ pen)},
-                              GLint(mesh.vertices.size()), count, mode, shadow});
+                              GLint(mesh.vertices.size()), count, mode, shadow, condition});
       for (int j = 0; j < count; ++j) {
         V3 v;
         if (!(in >> v.x >> v.y >> v.z) || std::abs(v.x) > 1e12 ||
@@ -671,7 +687,11 @@ void GlScene::Impl::append_scenery(const Frame& frame, double x, double y, doubl
     if (it == meshes.end()) continue;
     const auto& mesh = it->second;
     const auto& m = o.axes;
+    auto local = [&](size_t i) {
+      return (x-o.x)*m[i] + (y-o.y)*m[i+1] + (z-o.z)*m[i+2];
+    };
     for (auto batch : mesh.batches) {
+      if (!batch.condition.visible(o.animation | (frame.phase << 8), local(0), local(3), local(6))) continue;
       // The $33936 lists use altitude limits of $0300 for template
       // -11 and $0a00 for aircraft. The viewer's artificial floor
       // must never rotate with, or rise above ground with, the body.
@@ -706,6 +726,7 @@ void GlScene::Impl::append_scenery(const Frame& frame, double x, double y, doubl
                           layer == Layer::Pavement ? pavement :
                           layer == Layer::Markings ? markings : faces;
       for (auto batch : mesh.batches) {
+        if (!batch.condition.visible(frame.phase << 8, -c*dx-sn*dz, y, sn*dx-c*dz)) continue;
         batch.first += first;
         destination.push_back(batch);
       }

@@ -90,10 +90,12 @@ struct MovingObject {
   int slot, model;
   double x, y, z;
   std::array<double, 9> axes;  // local axes in world space, one per row
+  uint32_t animation = 0;
 };
 
 struct Frame {
   std::vector<MovingObject> objects;
+  uint32_t phase = 0;
   Camera camera;
   // The primitives are in the view space of the quantised matrix the
   // original code used; `refine` (row-major) takes them to the view space
