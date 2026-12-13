@@ -13,6 +13,7 @@
 #include <numbers>
 #include <map>
 #include <set>
+#include <span>
 #include <tuple>
 #include <iomanip>
 #include <limits>
@@ -348,7 +349,35 @@ struct Batch {
 struct StaticMesh {
   std::vector<V3> vertices;
   std::vector<Batch> batches;
+  size_t deck_begin = 0, deck_end = 0;
+  double deck_y = 0;
 };
+
+// Enterprise S9/S10 draw the horizontal deck fill followed by coplanar
+// strokes and painted polygons. Recover that run once, in local space,
+// before eye transforms and stroke expansion. Also works on legacy exports.
+void find_decks(std::map<int, StaticMesh>& meshes) {
+  for (int type : {-9, -10}) {
+    auto it = meshes.find(type);
+    if (it == meshes.end()) continue;
+    auto& mesh = it->second;
+    const auto& batches = mesh.batches;
+    for (size_t i = 0; i + 1 < batches.size(); ++i) {
+      if (batches[i].mode != GL_TRIANGLES || batches[i + 1].mode != GL_LINES) continue;
+      const double y = mesh.vertices[size_t(batches[i].first)].y;
+      auto coplanar = [&](const Batch& b) {
+        const auto start = mesh.vertices.begin() + b.first;
+        return std::all_of(start, start + b.count, [y](const V3& v) { return v.y == y; });
+      };
+      if (!coplanar(batches[i]) || !coplanar(batches[i + 1])) continue;
+      mesh.deck_y = y;
+      mesh.deck_begin = i;
+      mesh.deck_end = i + 2;
+      while (mesh.deck_end < batches.size() && coplanar(batches[mesh.deck_end])) ++mesh.deck_end;
+      break;
+    }
+  }
+}
 
 // The viewer has undone its temporary pool shift. At every detail band
 // the two shifts at -6 and -8 in render_body sum to the low nibble of
@@ -426,7 +455,8 @@ struct GlScene::Impl {
   std::vector<Placement> placements;
   std::map<int, StaticMesh> meshes;
   std::vector<float> occluders;
-  std::vector<Batch> ground, roads, pavement, markings, faces;
+  std::vector<Batch> ground, roads, pavement, markings, faces, decks;
+  std::vector<size_t> deck_starts;
   void append_scenery(const Frame& frame, double x, double y, double z);
   GLuint scene_prog = 0, image_prog = 0, vbo = 0;
   GLint u_m = -1, u_off = -1, u_clip = -1, u_colour = -1, u_image = -1, u_tex = -1, u_image_clip = -1;
@@ -574,6 +604,7 @@ bool GlScene::set_scenery(std::vector<Placement> placements, const std::array<bo
   p_->mapped = mapped;
   p_->haze = haze;
   p_->placements = std::move(placements);
+  find_decks(meshes);
   p_->meshes = std::move(meshes);
   return true;
 }
@@ -668,6 +699,7 @@ bool GlScene::read_map_scenery(std::istream& in) {
   set_ground_detail(std::move(detail));
   p_->mapped = mapped;
   p_->placements = std::move(placements);
+  find_decks(meshes);
   p_->meshes = std::move(meshes);
   return true;
 }
@@ -683,6 +715,8 @@ void GlScene::Impl::append_scenery(const Frame& frame, double x, double y, doubl
   pavement.clear();
   markings.clear();
   faces.clear();
+  decks.clear();
+  deck_starts.clear();
   for (const auto& o : frame.objects) {
     auto it = meshes.find(o.model);
     if (it == meshes.end()) continue;
@@ -691,7 +725,11 @@ void GlScene::Impl::append_scenery(const Frame& frame, double x, double y, doubl
     auto local = [&](size_t i) {
       return (x-o.x)*m[i] + (y-o.y)*m[i+1] + (z-o.z)*m[i+2];
     };
-    for (auto batch : mesh.batches) {
+    for (size_t index = 0; index < mesh.batches.size(); ++index) {
+      const bool on_deck = index >= mesh.deck_begin && index < mesh.deck_end;
+      // Paint belongs to the upper side of the deck only.
+      if (on_deck && index != mesh.deck_begin && local(3) <= mesh.deck_y) continue;
+      auto batch = mesh.batches[index];
       if (!batch.condition.visible(o.animation | (frame.phase << 8), local(0), local(3), local(6))) continue;
       // The $33936 lists use altitude limits of $0300 for template
       // -11 and $0a00 for aircraft. The viewer's artificial floor
@@ -708,7 +746,12 @@ void GlScene::Impl::append_scenery(const Frame& frame, double x, double y, doubl
              o.z - z + component(2));
       }
       batch.first = first;
-      faces.push_back(batch);
+      if (on_deck) {
+        if (index == mesh.deck_begin) deck_starts.push_back(decks.size());
+        decks.push_back(batch);
+      } else {
+        faces.push_back(batch);
+      }
     }
   }
   for (const Placement& b : placements) {
@@ -977,7 +1020,7 @@ void GlScene::Impl::expand_lines(const Target& target, const float cam[9], doubl
     batch.first = GLint(start);
     batch.count = GLsizei(buf.size() / 3 - start);
   };
-  for (auto* layer : {&ground, &roads, &pavement, &markings, &faces})
+  for (auto* layer : {&ground, &roads, &pavement, &markings, &faces, &decks})
     for (auto& batch : *layer) expand(batch);
 }
 
@@ -1240,7 +1283,8 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     std::fprintf(stderr, "\n");
   }
   const GLint original_first = GLint(buf.size() / 3);
-  const bool draw_scenery = haze || !ground.empty() || !roads.empty() || !pavement.empty() || !markings.empty() || !faces.empty();
+  const bool draw_scenery = haze || !ground.empty() || !roads.empty() || !pavement.empty() || !markings.empty() ||
+                            !faces.empty() || !decks.empty();
   if (draw_scenery) buf.insert(buf.end(), occluders.begin(), occluders.end());
 
   // Keep the palette quad in the same VBO for the subsequent haze pass.
@@ -1312,7 +1356,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
       gl.StencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
       gl.Uniform3f(u_km, km, km, km);
     }
-    auto draw = [&](const std::vector<Batch>& layer) {
+    auto draw = [&](std::span<const Batch> layer) {
       for (const Batch& face : layer) {
         if (!haze) {
           apply(face);
@@ -1333,6 +1377,24 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     draw(markings);
     gl.DepthMask(1);
     draw(faces);
+    // Keep testing against the hull, island and other objects, but let
+    // the deck and paint overwrite each other in list order. Commit only
+    // the base surface to depth before processing another carrier.
+    for (size_t i = 0; i < deck_starts.size(); ++i) {
+      const size_t first = deck_starts[i];
+      const size_t end = i + 1 < deck_starts.size() ? deck_starts[i + 1] : decks.size();
+      gl.DepthMask(0);
+      draw(std::span(decks).subspan(first, end - first));
+      gl.DepthMask(1);
+      gl.StencilMask(0);
+      if (haze) gl.ColorMask(0, 0, 0, 0);
+      const auto& base = decks[first];
+      gl.DrawArrays(base.mode, base.first, base.count);
+      if (haze) {
+        gl.ColorMask(1, 1, 1, 1);
+        gl.StencilMask(16);
+      }
+    }
     gl.Uniform3f(u_km, 0, 0, 0);
     gl.UniformMatrix3fv(s.u_m, 1, 0, ident);
     gl.Uniform1f(u_near, 0);

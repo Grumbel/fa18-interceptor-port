@@ -30,9 +30,12 @@ fa18-flight 4
 4 0 100000 0 0 0 0 17 -1 0 1 1 -5 0 101280 30000 0 0 0 0 0 224
 5 0 100000 0 0 0 0 17 -1 0 1 1 -9 38912 34720 100000 0 0 0 0 0 0
 6 0 100000 0 0 0 0 17 -1 0 1 1 -9 38912 34720 100000 0 0 0 4 0 0
+7 0 45000 0 0 0 0 17 -1 0 1 14 -9 0 0 250000 0 0 0 0 0 0
+8 0 45001 0 0 0 0 17 -1 0 1 14 -9 0 0 250000 0 0 0 0 0 0
+9 0 45000 0 0 0 0 17 -1 0 1 14 -10 0 0 250000 0 0 0 0 0 0
 POSES
 export SDL_VIDEODRIVER=offscreen
-for frame in {1..6}; do
+for frame in {1..9}; do
   "$build/fa18-view" "$tmp/water" "$tmp/poses" "$frame" "$tmp/$frame.ppm" "$tmp/map"
 done
 python3 - "$tmp" <<'PY'
@@ -66,7 +69,16 @@ assert len({pixels(i) for i in (1, 2, 3)}) == 3
 amber = bytes.fromhex('dd9922')
 assert pixels(4).count(amber) > pixels(3).count(amber) + 100
 assert pixels(5) != pixels(6)
-print('PASS: flight state, phase tables, gear, afterburner and radar')
+# A one-unit change of eye height moves the deck by a fraction of a
+# pixel. Allow edge coverage changes, but no holes across the paint.
+def paint(frame):
+    image = pixels(frame)
+    return {i for i in range(0, len(image), 3) if image[i:i+3] == b'\x66'*3}
+
+a, b = paint(7), paint(8)
+assert len(a) > 3000 and len(a ^ b) < 60, (len(a), len(a ^ b))
+assert paint(9) == a
+print('PASS: flight state, phase tables, gear, afterburner, radar and deck paint')
 PY
 # A single horizontal mesh line centred in a 720p image should span
 # two or three rows depending on subpixel placement. Use a legacy map

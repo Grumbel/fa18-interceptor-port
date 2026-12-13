@@ -100,6 +100,15 @@ and tower type 87 use the game clock and the eye position. See
 remaining limits and a reproducible state trace. Use
 `--original-scenery` for the game's own selection and drawing.
 
+The two Enterprise templates share a horizontal flight deck. At load
+time the renderer groups its fill and the following coplanar strokes
+and painted polygons. They draw in list order with depth testing
+against the rest of the scene. Only the deck fill writes depth, after
+the paint is complete. This keeps markings visible at shallow angles
+without moving them above the surface. The underside omits the paint.
+`tests/check_model_animation.sh` checks both templates and compares
+two approach views one world unit apart.
+
 ### Mapped scenery
 
 The [map format](world_format.md) gives absolute positions. The original
