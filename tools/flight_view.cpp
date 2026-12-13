@@ -37,15 +37,16 @@ bool draw(render::GlScene& scene, const terrain::Terrain& terrain, const render:
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 5 && argc != 6) {
-    std::cerr << "usage: fa18-view TERRAIN FLIGHT FRAME OUTPUT.ppm [SCENERY]\n";
+  const bool chase = argc == 7 && std::string(argv[6]) == "--chase";
+  if (argc != 5 && argc != 6 && !chase) {
+    std::cerr << "usage: fa18-view TERRAIN FLIGHT FRAME OUTPUT.ppm [SCENERY [--chase]]\n";
     return 2;
   }
   char* end = nullptr;
   const double time = std::strtod(argv[3], &end);
   std::ifstream log(argv[2]), map(argv[1]);
   render::Frame frame;
-  if (end == argv[3] || *end || !render::sample_flight(log, time, frame)) {
+  if (end == argv[3] || *end || !render::sample_flight(log, time, frame, chase)) {
     std::cerr << "invalid flight log or unavailable frame " << argv[3] << '\n';
     return 1;
   }
@@ -55,12 +56,16 @@ int main(int argc, char** argv) {
     return 1;
   }
   render::GlScene scene;
-  if (argc == 6) {
+  if (argc >= 6) {
     std::ifstream scenery(argv[5]);
     if (!scene.read_map_scenery(scenery)) {
       std::cerr << "invalid scenery file " << argv[5] << '\n';
       return 1;
     }
+  }
+  if (chase && !scene.has_model(frame.objects.back().model)) {
+    std::cerr << "player model missing from scenery file\n";
+    return 1;
   }
   frame.widen = float(width) / (height * 4.f / 3.f);
   const auto& eye = frame.camera;

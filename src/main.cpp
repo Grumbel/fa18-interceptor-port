@@ -2797,7 +2797,7 @@ int main(int argc, char** argv) {
   uint64_t last_sample = 0;
   if (!flight_path.empty()) {
     flight_log.open(flight_path);
-    if (!(flight_log << "fa18-flight 2\n")) {
+    if (!(flight_log << "fa18-flight 3\n")) {
       fprintf(stderr, "cannot write %s\n", flight_path.c_str());
       return 1;
     }
@@ -2815,7 +2815,8 @@ int main(int argc, char** argv) {
       if (!player.active) return;
       render::write_sample(flight_log, {frame, player.pos.x, player.pos.y, player.pos.z,
                                         player.pitch, player.heading, player.bank, player.seat,
-                                        render::sample_objects(state, read, false)});
+                                        render::sample_objects(state, read, false),
+                                        state.player, render::scenario_model(player, read)});
       last_sample = frame;
     });
   }

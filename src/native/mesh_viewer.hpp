@@ -30,6 +30,7 @@ struct Prim {
     return uint8_t((((background & ~set_planes) | colour) ^ xr) & 15);
   }
   std::vector<Vec3> v;
+  bool ground_shadow = false;  // $33936 projects onto the ground, outside the body
 };
 
 struct Lod {

@@ -41,6 +41,7 @@ class GlScene {
   // Portable map assets for standalone playback. Load before init().
   bool write_map_scenery(std::ostream& out) const;
   bool read_map_scenery(std::istream& in);
+  bool has_model(int type) const;
   bool needs_depth() const;
   void set_terrain(const terrain::Terrain& t);
 

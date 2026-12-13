@@ -96,7 +96,6 @@ class Decoder {
     lod_ = &lod;
     capture_ = false;
     op_addr_ = 0;
-    shadows_.clear();
     env_.mem = img_;
     set_env(&env_);
     try {
@@ -148,7 +147,6 @@ class Decoder {
   Lod* lod_ = nullptr;
   bool capture_ = false;
   uint32_t op_addr_ = 0;                // handler being run
-  std::vector<size_t> shadows_;         // prims from $33936 (ground shadow)
   int shift_ = 0;
   uint32_t base_ = 0, mesh_ = 0;
   uint8_t flags_ = 0;
@@ -192,7 +190,7 @@ class Decoder {
       if (!line) p.xr = uint8_t(w1 < 0 ? ((w2 & 1) ? mask : 0) : (w2 & mask));
       p.colour = uint8_t((w1 < 0 ? col : uint16_t(w1)) & mask & ~p.xr);
     }
-    if (op_addr_ == 0x33936) shadows_.push_back(lod_->prims.size());
+    p.ground_shadow = op_addr_ == 0x33936;
     lod_->prims.push_back(std::move(p));
   }
 
@@ -636,14 +634,13 @@ class Decoder {
     capture_ = false;
     // The shadow is flat at the ground height the game passes in; put the
     // ground just below the model.
-    if (!shadows_.empty()) {
-      int lowest = 0;
-      for (size_t i = 0; i < lod_->prims.size(); ++i)
-        if (std::find(shadows_.begin(), shadows_.end(), i) == shadows_.end())
-          for (const auto& v : lod_->prims[i].v) lowest = std::min(lowest, int(v.y));
-      for (size_t i : shadows_)
-        for (auto& v : lod_->prims[i].v) v.y = lowest - 1;
-    }
+    int lowest = 0;
+    for (const auto& p : lod_->prims)
+      if (!p.ground_shadow)
+        for (const auto& v : p.v) lowest = std::min(lowest, int(v.y));
+    for (auto& p : lod_->prims)
+      if (p.ground_shadow)
+        for (auto& v : p.v) v.y = lowest - 1;
   }
 };
 
@@ -790,7 +787,7 @@ std::string type_list(const Model& m) {
 bool same_lods(const std::vector<Lod>& a, const std::vector<Lod>& b) {
   auto same_v = [](const Vec3& p, const Vec3& q) { return p.x == q.x && p.y == q.y && p.z == q.z; };
   auto same_p = [&](const Prim& p, const Prim& q) {
-    return p.kind == q.kind && p.colour == q.colour && p.mask == q.mask && p.xr == q.xr &&
+    return p.kind == q.kind && p.ground_shadow == q.ground_shadow && p.colour == q.colour && p.mask == q.mask && p.xr == q.xr &&
            std::equal(p.v.begin(), p.v.end(), q.v.begin(), q.v.end(), same_v);
   };
   if (a.size() != b.size()) return false;

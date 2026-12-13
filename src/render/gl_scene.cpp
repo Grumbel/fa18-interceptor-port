@@ -340,6 +340,7 @@ struct Batch {
   GLint first = 0;
   GLsizei count = 0;
   GLenum mode = GL_TRIANGLES;
+  bool ground_shadow = false;
 };
 
 struct StaticMesh {
@@ -399,10 +400,10 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer, bool distant) {
     const GLsizei count = GLsizei(result.vertices.size()) - first;
     if (!count) continue;
     if (!result.batches.empty() && result.batches.back().mode == mode &&
-        result.batches.back().op.set == pen)
+        result.batches.back().op.set == pen && result.batches.back().ground_shadow == p.ground_shadow)
       result.batches.back().count += count;
     else
-      result.batches.push_back({{pen, uint8_t(15 ^ pen)}, first, count, mode});
+      result.batches.push_back({{pen, uint8_t(15 ^ pen)}, first, count, mode, p.ground_shadow});
   }
   return result;
 }
@@ -571,11 +572,11 @@ bool GlScene::set_scenery(std::vector<Placement> placements, const std::array<bo
 // Store each model once in local world units. The viewer still performs
 // range selection, camera-relative transforms and depth testing per frame.
 bool GlScene::write_map_scenery(std::ostream& out) const {
-  out << "fa18-scenery 2\n" << std::setprecision(std::numeric_limits<double>::max_digits10);
+  out << "fa18-scenery 3\n" << std::setprecision(std::numeric_limits<double>::max_digits10);
   for (const auto& [type, mesh] : p_->meshes) {
     out << "mesh " << type << ' ' << mesh.batches.size() << '\n';
     for (const auto& b : mesh.batches) {
-      const char kind = b.mode == GL_TRIANGLES ? 'T' : b.mode == GL_LINES ? 'L' : 'P';
+      const char kind = b.ground_shadow ? 'S' : b.mode == GL_TRIANGLES ? 'T' : b.mode == GL_LINES ? 'L' : 'P';
       out << kind << ' ' << int(b.op.set) << ' ' << b.count << '\n';
       for (int i = 0; i < b.count; ++i) {
         const auto& v = mesh.vertices[size_t(b.first + i)];
@@ -593,14 +594,14 @@ bool GlScene::write_map_scenery(std::ostream& out) const {
 bool GlScene::read_map_scenery(std::istream& in) {
   std::string tag;
   int version;
-  if (!(in >> tag >> version) || tag != "fa18-scenery" || (version != 1 && version != 2)) return false;
+  if (!(in >> tag >> version) || tag != "fa18-scenery" || (version < 1 || version > 3)) return false;
   std::map<int, StaticMesh> meshes;
   std::vector<Placement> placements;
   std::array<bool, 128> mapped{};
   int remaining = 1000000;
   while (in >> tag && tag != "end") {
     int type;
-    if (!(in >> type) || type == 0 || type < (version == 2 ? -16 : 1) || type >= int(mapped.size())) return false;
+    if (!(in >> type) || type == 0 || type < (version >= 2 ? -16 : 1) || type >= int(mapped.size())) return false;
     if (tag == "place") {
       int32_t x, z;
       if (type < 0 || !(in >> x >> z) || !meshes.contains(type) || placements.size() >= 65536) return false;
@@ -621,12 +622,13 @@ bool GlScene::read_map_scenery(std::istream& in) {
       int pen, count;
       if (!(in >> kind >> pen >> count) || pen < 0 || pen > 15 ||
           count <= 0 || count > remaining) return false;
-      const int stride = kind == 'T' ? 3 : kind == 'L' ? 2 : kind == 'P' ? 1 : 0;
+      const bool shadow = kind == 'S' && type < 0 && version >= 3;
+      const int stride = (kind == 'T' || shadow) ? 3 : kind == 'L' ? 2 : kind == 'P' ? 1 : 0;
       if (!stride || count % stride) return false;
       remaining -= count;
       const GLenum mode = stride == 3 ? GL_TRIANGLES : stride == 2 ? GL_LINES : GL_POINTS;
       mesh.batches.push_back({{uint8_t(pen), uint8_t(15 ^ pen)},
-                              GLint(mesh.vertices.size()), count, mode});
+                              GLint(mesh.vertices.size()), count, mode, shadow});
       for (int j = 0; j < count; ++j) {
         V3 v;
         if (!(in >> v.x >> v.y >> v.z) || std::abs(v.x) > 1e12 ||
@@ -642,6 +644,8 @@ bool GlScene::read_map_scenery(std::istream& in) {
   return true;
 }
 
+bool GlScene::has_model(int type) const { return p_->meshes.contains(type); }
+
 bool GlScene::needs_depth() const { return p_->haze || !p_->placements.empty() || !p_->meshes.empty(); }
 
 void GlScene::Impl::append_scenery(const Frame& frame, double x, double y, double z) {
@@ -655,14 +659,23 @@ void GlScene::Impl::append_scenery(const Frame& frame, double x, double y, doubl
     auto it = meshes.find(o.model);
     if (it == meshes.end()) continue;
     const auto& mesh = it->second;
-    const GLint first = GLint(buf.size() / 3);
     const auto& m = o.axes;
-    for (const V3& v : mesh.vertices) {
-      auto component = [&](size_t i) { return m[i]*v.x + m[i+3]*v.y + m[i+6]*v.z; };
-      push(o.x - x + component(0), o.y - y + component(1), o.z - z + component(2));
-    }
     for (auto batch : mesh.batches) {
-      batch.first += first;
+      // The $33936 lists use altitude limits of $0300 for template
+      // -11 and $0a00 for aircraft. The viewer's artificial floor
+      // must never rotate with, or rise above ground with, the body.
+      if (batch.ground_shadow && o.y > (o.model == -11 ? 768 : 2560) * 256) continue;
+      const GLint first = GLint(buf.size() / 3);
+      for (int i = 0; i < batch.count; ++i) {
+        const auto& v = mesh.vertices[size_t(batch.first + i)];
+        const double local_y = batch.ground_shadow ? 0 : v.y;
+        auto component = [&](size_t axis) {
+          return m[axis] * v.x + m[axis + 3] * local_y + m[axis + 6] * v.z;
+        };
+        push(o.x - x + component(0), batch.ground_shadow ? -y : o.y - y + component(1),
+             o.z - z + component(2));
+      }
+      batch.first = first;
       faces.push_back(batch);
     }
   }

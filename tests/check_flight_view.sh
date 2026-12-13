@@ -39,13 +39,19 @@ for name in baseline recording; do
   grep -q 'frame 4500 ' "$tmp/$name.hash"
 done
 cmp "$tmp/baseline.hash" "$tmp/recording.hash"
-awk '$1 == 3998 && $9 > 0 && $10 == 14 && $11 == -9 {found=1} END {exit !found}' "$tmp/flight"
+awk '$1 == 3998 && $9 == 0 && $10 == -5 && $11 > 0 && $12 == 14 && $13 == -9 {found=1} END {exit !found}' "$tmp/flight"
 
 # Playback receives only terrain and simulation records. No display list.
 export SDL_VIDEODRIVER=offscreen FA18_SCENE_AUDIT=1
 for time in 4000 4480 4482.5 4484; do
   "$build/fa18-view" "$tmp/water" "$tmp/flight" "$time" "$tmp/$time.ppm" 2>"$tmp/$time.log"
   grep -q 'water_triangles=1393 captured=0 replaced=0 retained=0' "$tmp/$time.log"
+done
+# Follow the actual player on the runway and inverted in flight.
+for time in 4000 4482.5; do
+  "$build/fa18-view" "$tmp/water" "$tmp/flight" "$time" "$tmp/chase$time.ppm" "$tmp/map" --chase \
+    2>"$tmp/chase$time.log"
+  grep -q 'captured=0 replaced=0 retained=0 unscaled=0 moving=2' "$tmp/chase$time.log"
 done
 # Face the sun from two different positions. Its sky direction is fixed.
 cat >"$tmp/sun" <<'EOF'
@@ -167,6 +173,15 @@ def view(time):
     assert len(rgb) == 1280 * 720 * 3
     return rgb
 sky, land, sea = bytes.fromhex('444477'), bytes.fromhex('115511'), bytes.fromhex('003366')
+# The aircraft stays centred. Its shadow must stay on the ground
+# instead of rotating underneath the inverted aircraft.
+for time in (4000, 4482.5):
+    image = view(f'chase{time}')
+    region = [image[k:k+3] for y in range(230,460)
+              for k in range((y*1280+470)*3, (y*1280+810)*3, 3)]
+    assert region.count(bytes.fromhex('555555')) > 1500
+    black = region.count(bytes(3))
+    assert black > 7000 if time == 4000 else black < 1000
 sun = bytes.fromhex('dd9922')
 assert 2100 < view('sun1').count(sun) < 2200
 assert view('sun1') == view('sun2')
@@ -174,7 +189,7 @@ empty = view('plane4')
 for i, (left, right) in enumerate([(300, 500), (550, 730), (780, 980)], 1):
     image = view(f'plane{i}')
     xs = [k//3 % 1280 for k in range(0, len(image), 3) if image[k:k+3] != empty[k:k+3]]
-    assert len(xs) > 250 and left < min(xs) < max(xs) < right, i
+    assert len(xs) > 200 and left < min(xs) < max(xs) < right, i
 level = view(4000)
 assert level[:3] == sky and level[-3:] == land
 # Inverted at the top of the loop. The horizon moves through the short

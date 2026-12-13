@@ -10,7 +10,7 @@
 int main() {
   using namespace render;
   std::ostringstream log;
-  log << "fa18-flight 2\n";
+  log << "fa18-flight 3\n";
   write_sample(log, {10, 100, 200, 300, 0, 28720, 0, 17,
                      {{3, -7, 100, 200, 300, 0, 28720, 0}, {4, -2, 20, 0, 0, 0, 0, 0}}});
   write_sample(log, {14, 108, 204, 312, 0, 80, 0, 17,
@@ -35,6 +35,14 @@ int main() {
     std::istringstream invalid(std::string("fa18-flight 2\n1 0 0 0 0 0 0 17 ") + row);
     if (sample_flight(invalid, 1, frame)) return 1;
   }
+
+  std::istringstream chase("fa18-flight 3\n1 0 0 0 0 0 0 17 0 -5 0\n3 0 0 200 0 0 0 17 0 -5 0");
+  if (!sample_flight(chase, 2, frame, true) || !eye.external || frame.objects.size() != 1 ||
+      frame.objects[0].model != -5 || frame.objects[0].z != 100 ||
+      std::abs(eye.y / kUnitsPerMetre - 9) > 1e-5 ||
+      std::abs((eye.z - 100) / kUnitsPerMetre + 42) > 1e-5) return 1;
+  std::istringstream duplicate("fa18-flight 3\n1 0 0 0 0 0 0 17 0 -5 1 0 -7 0 0 0 0 0 0");
+  if (sample_flight(duplicate, 1, frame)) return 1;
 
   // Positive camera X points left. A right turn followed by forward
   // motion therefore decreases world X. Diagonal speed stays constant.

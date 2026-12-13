@@ -22,11 +22,12 @@ struct FlightSample {
   int16_t pitch, heading, bank;
   int seat;
   std::vector<ObjectSample> objects{};
+  int player_slot = -1, player_model = 0;
 };
 
 MovingObject object_pose(const ObjectSample& a, const std::vector<ObjectSample>& other, double t);
 void write_sample(std::ostream& out, const FlightSample& sample);
-bool sample_flight(std::istream& in, double frame, Frame& out);
+bool sample_flight(std::istream& in, double frame, Frame& out, bool chase = false);
 bool write_terrain(std::ostream& out, const terrain::Terrain& terrain);
 bool read_terrain(std::istream& in, terrain::Terrain& terrain);
 

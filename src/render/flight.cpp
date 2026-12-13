@@ -13,7 +13,8 @@ namespace render {
 
 void write_sample(std::ostream& out, const FlightSample& s) {
   out << s.frame << ' ' << s.x << ' ' << s.y << ' ' << s.z << ' '
-      << s.pitch << ' ' << s.heading << ' ' << s.bank << ' ' << s.seat << ' ' << s.objects.size();
+      << s.pitch << ' ' << s.heading << ' ' << s.bank << ' ' << s.seat << ' '
+      << s.player_slot << ' ' << s.player_model << ' ' << s.objects.size();
   for (const auto& o : s.objects)
     out << ' ' << o.slot << ' ' << o.model << ' ' << o.x << ' ' << o.y << ' ' << o.z
         << ' ' << o.pitch << ' ' << o.heading << ' ' << o.bank;
@@ -55,9 +56,12 @@ Camera forward_view(const FlightSample& a, const FlightSample& b, double t) {
 }
 }  // namespace
 
-bool sample_flight(std::istream& in, double frame, Frame& out) {
+bool sample_flight(std::istream& in, double frame, Frame& out, bool chase) {
   std::string header;
-  if (!std::getline(in, header) || (header != "fa18-flight 1" && header != "fa18-flight 2") || !std::isfinite(frame)) return false;
+  if (!std::getline(in, header) || !std::isfinite(frame)) return false;
+  const int version = header == "fa18-flight 1" ? 1 : header == "fa18-flight 2" ? 2 :
+                      header == "fa18-flight 3" ? 3 : 0;
+  if (!version || (chase && version < 3)) return false;
   FlightSample a{}, b{};
   bool first = true;
   while (in >> std::ws) {
@@ -65,10 +69,16 @@ bool sample_flight(std::istream& in, double frame, Frame& out) {
         !(in >> b.frame >> b.x >> b.y >> b.z >> b.pitch >> b.heading >> b.bank >> b.seat))
       return false;
     if (b.seat < 0 || b.seat > 255 || (!first && b.frame <= a.frame)) return false;
-    if (header == "fa18-flight 2") {
+    if (version >= 3) {
+      if (!(in >> b.player_slot >> b.player_model) || b.player_slot < -1 || b.player_slot >= 16 ||
+          b.player_model > 0 || b.player_model < -16 || (b.player_slot < 0 && b.player_model))
+        return false;
+    }
+    if (version >= 2) {
       int count;
       if (!(in >> count) || count < 0 || count > 16) return false;
       std::array<bool, 16> seen{};
+      if (b.player_slot >= 0) seen[size_t(b.player_slot)] = true;
       b.objects.resize(size_t(count));
       for (auto& o : b.objects) {
         if (!(in >> o.slot >> o.model >> o.x >> o.y >> o.z >> o.pitch >> o.heading >> o.bank) ||
@@ -89,6 +99,30 @@ bool sample_flight(std::istream& in, double frame, Frame& out) {
       out.game_frame = b.frame;
       out.camera = forward_view(a, b, t);
       for (const auto& o : a.objects) out.objects.push_back(object_pose(o, b.objects, t));
+      if (chase) {
+        if (!a.player_model || a.player_model != b.player_model || a.player_slot != b.player_slot)
+          return false;
+        auto& eye = out.camera;
+        MovingObject player{a.player_slot, a.player_model,
+                            std::lerp(double(a.x), double(b.x), t), std::lerp(double(a.y), double(b.y), t),
+                            std::lerp(double(a.z), double(b.z), t), {}};
+        std::copy(eye.rot.begin(), eye.rot.end(), player.axes.begin());
+        out.objects.push_back(player);
+        // Keep the debug camera in the aircraft frame through rolls.
+        auto offset = [&](size_t i) {
+          return kUnitsPerMetre * (9 * player.axes[i + 3] - 42 * player.axes[i + 6]);
+        };
+        eye.x = player.x + offset(0);
+        eye.y = player.y + offset(1);
+        eye.z = player.z + offset(2);
+        eye.external = true;
+        const double distance = std::hypot(42., 9.);
+        for (size_t i = 0; i < 3; ++i) {
+          const double up = player.axes[i + 3], forward = player.axes[i + 6];
+          eye.rot[i + 3] = float((42 * up + 9 * forward) / distance);
+          eye.rot[i + 6] = float((42 * forward - 9 * up) / distance);
+        }
+      }
       return true;
     }
     a = b;

@@ -38,8 +38,14 @@ At 4482.5 the aircraft is inverted above the shoreline. The audit reports
 the newer sample time, 1,393 water triangles and zero captured primitives
 on the reference disk.
 
-* `fa18-flight 2` rows contain frame, absolute X/Y/Z in world units,
-  pitch, heading, bank (28,800 units per turn) and seat code. Then come the
+Append `--chase` after the scenery file to inspect the recorded player
+aircraft. The camera rides 42 metres behind and 9 metres above the
+aircraft in its local frame. It follows rolls and has no terrain
+collision. This view needs a version 3 recording with a player template.
+
+* `fa18-flight 3` rows contain frame, absolute X/Y/Z in world units,
+  pitch, heading, bank (28,800 units per turn) and seat code. Version 3 adds
+  the player slot and template ID (zero for unknown). Then come the
   object count and up to 16 groups of slot, negative template ID,
   absolute X/Y/Z, pitch, heading and bank. The forward view omits
   the player model. Version 1 rows end at the seat code. The adapter
@@ -50,14 +56,14 @@ on the reference disk.
   (N or F), tile row and column, vertex count and integer X/Z pairs in
   world units. The final line is `end`. The backend triangulates these in
   world space and selects the detailed near grid in the overlapping area.
-* `fa18-scenery 2` stores 95 static mesh types, 16 scenario templates
+* `fa18-scenery 3` stores 95 static mesh types, 16 scenario templates
   (IDs −1 through −16) and 496 map placements
   on the reference disk.
-  The reader also accepts version 1 static assets. The exporter uses the existing offline model
+  The reader also accepts version 1 static assets and version 2 models. The exporter uses the existing offline model
   decoder, which executes translated polygon handlers during export.
   It resolves pavement and paint colours and triangulates the nearest
   detail level once. Each `mesh TYPE BATCHES` contains batches of triangles
-  (T), lines (L) or points (P) with palette index, vertex count and local
+  (T), ground shadow triangles (S), lines (L) or points (P) with palette index, vertex count and local
   XYZ triples in world units. Each `place TYPE X Z` uses map units (256
   world units). The file ends with `end`. Playback selects placements
   within 20 km and requires a 24-bit depth buffer for scenery.
@@ -70,7 +76,7 @@ on the reference disk.
   backend and SDL. Game-dependent map selection and model loading live in
   [scenery.cpp](../src/render/scenery.cpp), outside that target. The
   viewer uses a fixed daytime palette, forward cockpit projection and
-  land backdrop. Open-ocean selection, other view modes, animated model parts, effects,
+  land backdrop. Open-ocean selection, game-specific external cameras, animated model parts, effects,
   cockpit and HUD are still missing. No fallback image is used.
 
 Run `tests/check_flight_view.sh ORIGINAL.adf [build-directory]` to compare
