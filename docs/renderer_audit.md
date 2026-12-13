@@ -65,7 +65,9 @@ collision. This view needs a version 3 recording with a player template.
   detail level once. Each `mesh TYPE BATCHES` contains batches of triangles
   (T), ground shadow triangles (S), lines (L) or points (P) with palette index, vertex count and local
   XYZ triples in world units. Each `place TYPE X Z` uses map units (256
-  world units). The file ends with `end`. Playback selects placements
+  world units). An optional `detail` block stores the 32×32 distance
+  lookup, six triangles and three lists of ground marks. Each list has a
+  count and radius followed by X/Z and mark kind. The file ends with `end`. Playback selects placements
   within 20 km and requires a 24-bit depth buffer for scenery.
 * [flight.cpp](../src/render/flight.cpp) interpolates positions and takes
   the shortest quaternion arc between attitudes. It rotates the seat
@@ -95,7 +97,8 @@ also exercises the format and camera math without an ADF or GL context.
 | Sky, land and sea | Hemisphere, fixed pen-9 solar disc, land background, decoded water meshes, clipping and shading | Shadow camera and backdrop flags, live palette. The shadow runs the old horizon and terrain routines for side effects before the original sun draw, which is retained in the verification trace only. |
 | Mapped scenery | Map positions, deduplication, range test, world transforms, decal ordering and depth rendering | The offline model decoder executes translated polygon handlers. The shadow still traverses these models. A type tag suppresses their captured primitives. |
 | Scenario models | Position, attitude, slot matching and depth rendering | Mission template assignment and offline mesh decoder. The shadow handles unmatched models and cockpit views of the player. |
-| Effects and ground dots | Some vertices are reconstructed at higher precision. GL expands strokes and triangulates polygons. | Game visibility, dispatch, draw streams, conditional geometry and primitive order. Correcting a captured vertex still requires that the original emitted it. |
+| Ground marks | Disk tables, selection, stereo projection and stencil operations | The shadow still executes $3c1bc and supplies the detail setting. |
+| Effects | Some vertices are reconstructed at higher precision. GL expands strokes and triangulates polygons. | Game visibility, dispatch, draw streams, conditional geometry and primitive order. Correcting a captured vertex still requires that the original emitted it. |
 | Occlusion and haze | GPU projection, depth tests, fog and palette resolution | Captured primitives seed depth even for independently placed meshes. Unknown units cannot supply depth. Masked operations are approximated as opaque for depth. |
 | Colour and overlays | GL compositing, VR separation and placement | Live scanout palettes. The shadow reruns 2D routines against two backgrounds, reads the planes and infers coverage. Menus and failed flight builds can use the live bitmap. |
 
@@ -131,23 +134,23 @@ precede the screenshot request. All counts precede GPU clipping.
 
 | Replay | Shot | Snapshot | Placements in range | Shadow primitives | Suppressed | Retained | Retained body tags (type × count) |
 |---|---:|---:|---:|---:|---:|---:|---|
-| free1 | 4000 | 3998 | 66 | 177 | 169 | 8 | none × 8 |
-| free1 | 4655 | 4653 | 69 | 226 | 215 | 11 | none × 11 |
-| free1 | 5200 | 5199 | 73 | 167 | 157 | 10 | none × 10 |
-| free1 | 5715 | 5713 | 73 | 161 | 132 | 29 | 0 × 22, none × 7 |
-| mission7_combat | 4000 | 3999 | 66 | 72 | 64 | 8 | none × 8 |
-| mission7_combat | 4655 | 4654 | 69 | 156 | 147 | 9 | none × 9 |
-| mission7_combat | 5200 | 5200 | 78 | 417 | 406 | 11 | none × 11 |
-| mission7_combat | 5715 | 5715 | 66 | 202 | 194 | 8 | none × 8 |
+| free1 | 4000 | 3998 | 66 | 177 | 177 | 0 | — |
+| free1 | 4655 | 4653 | 69 | 226 | 226 | 0 | — |
+| free1 | 5200 | 5199 | 73 | 167 | 167 | 0 | — |
+| free1 | 5715 | 5713 | 73 | 161 | 139 | 22 | 0 × 22 |
+| mission7_combat | 4000 | 3999 | 66 | 72 | 72 | 0 | — |
+| mission7_combat | 4655 | 4654 | 69 | 156 | 156 | 0 | — |
+| mission7_combat | 5200 | 5200 | 78 | 417 | 417 | 0 | — |
+| mission7_combat | 5715 | 5715 | 66 | 202 | 202 | 0 | — |
 
 The separate `moving` count reports submitted scenario instances before
 clipping. Each free flight snapshot submitted one. The mission snapshots
 submitted two, two, two and three.
 
 All eight submitted 1,393 water triangles separately. Every retained
-primitive in this sample had a positive unit scale. A tag of `none` means
-the draw could not be attributed to a model at the current stack frame. Slot 0 is the player in
-free flight. With `--original-scenery` all four free-flight capture totals
+primitive in this sample belonged to the player aircraft in the rear
+cockpit view. The other seven snapshots used no captured 3D geometry.
+These counts exclude the cockpit, HUD and palette. With `--original-scenery` all four free-flight capture totals
 were identical and suppression fell to zero. This demonstrates that the
 replacement step saves no original scene traversal.
 

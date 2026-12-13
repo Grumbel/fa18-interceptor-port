@@ -54,8 +54,24 @@ then compare RAM histories with an uninterrupted flight.
 | Sky, sun, sea and land backdrop | Camera, fixed solar direction and decoded water tiles | GL stencil and palette |
 | Ground patches and road lines | Distant map meshes in world units | Ordered GL passes before the airfields |
 | Scenario models | Live slots matched to offline template meshes | Independent GL depth pass |
-| Cockpit views of the player aircraft, unmatched models, effects and ground dots | Game state and original drawing routines on the shadow machine | Captured primitives in painter order |
+| Ground dots and triangles | Repeating ground pattern from the disk | Plane-2 stencil operations |
+| Cockpit views of the player aircraft, unmatched models and effects | Game state and original drawing routines on the shadow machine | Captured primitives in painter order |
 | HUD and instrument panel | Original 2D routines on the shadow machine | Textures, split by depth in VR |
+
+### Ground detail
+
+The near-ground marks come from the original distance table at
+`$3c510`, three placement lists at `$3c910` and six triangle shapes
+at `$3cebc`. The renderer selects a grid origin every 2048 map units
+and switches lists at heights 128 and 224. A close triangle becomes
+a point beyond the first distance band or above height 512. The
+height ceiling depends on the interactive detail setting. Standalone
+playback uses the 2048-unit ceiling.
+
+Ground marks use the same camera and eye positions as the terrain.
+Their stencil operations clear plane 2 for points and copy plane 3
+into plane 2 for triangles. This gives different colours over land
+and water. `--original-scenery` restores the captured ground marks.
 
 ### Moving objects
 
@@ -223,7 +239,7 @@ inverse of the quantised one) takes the captured view-space words to the
 exact camera.  A captured vertex that is the transform of a vertex of the
 model being drawn (`glr::set_object_observer`, pool `$5d684`, checked
 against the captured words) is replaced by its unrounded transform; see
-`Capture::snap`.  The ground dots (`$3c1bc`) are transformed by their own
+`Capture::snap`.  With `--original-scenery`, ground dots (`$3c1bc`) are transformed by their own
 code from a camera position in whole world units and plotted at whole
 pixels; they are captured before that (`Capture::ground_vertex`, hooks at
 `$3c390` and `$3c452`) and transformed again without rounding, with the

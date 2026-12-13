@@ -1,4 +1,5 @@
 #include "render/gl_scene.hpp"
+#include "render/ground_detail.hpp"
 
 #include "native/terrain.hpp"
 #include "native/mesh_viewer.hpp"
@@ -411,6 +412,7 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer, bool distant) {
 }  // namespace
 
 struct GlScene::Impl {
+  GroundDetail detail;
   GL gl{};
   GLint u_near = -1, u_km = -1, u_height_km = -1;
   bool haze = false;
@@ -537,6 +539,8 @@ struct GlScene::Impl {
 GlScene::GlScene() : p_(std::make_unique<Impl>()) {}
 GlScene::~GlScene() = default;
 
+void GlScene::set_ground_detail(GroundDetail detail) { p_->detail = std::move(detail); }
+
 bool GlScene::set_scenery(std::vector<Placement> placements, const std::array<bool, 128>& mapped,
                            const std::vector<mesh_viewer::Model>& models, bool haze, std::string& err) {
   std::map<int, StaticMesh> meshes;
@@ -588,6 +592,7 @@ bool GlScene::write_map_scenery(std::ostream& out) const {
     if (!b.type || b.yaw != 0) return false;
     out << "place " << b.type << ' ' << b.x << ' ' << b.z << '\n';
   }
+  p_->detail.write(out);
   return bool(out << "end\n");
 }
 
@@ -598,8 +603,13 @@ bool GlScene::read_map_scenery(std::istream& in) {
   std::map<int, StaticMesh> meshes;
   std::vector<Placement> placements;
   std::array<bool, 128> mapped{};
+  GroundDetail detail;
   int remaining = 1000000;
   while (in >> tag && tag != "end") {
+    if (tag == "detail") {
+      if (version < 3 || !detail.empty() || !detail.read(in)) return false;
+      continue;
+    }
     int type;
     if (!(in >> type) || type == 0 || type < (version >= 2 ? -16 : 1) || type >= int(mapped.size())) return false;
     if (tag == "place") {
@@ -638,6 +648,7 @@ bool GlScene::read_map_scenery(std::istream& in) {
     }
   }
   if (!in || tag != "end" || !(in >> std::ws).eof()) return false;
+  set_ground_detail(std::move(detail));
   p_->mapped = mapped;
   p_->placements = std::move(placements);
   p_->meshes = std::move(meshes);
@@ -972,6 +983,33 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     disc(cx, cy, 0, 8);
     s.batch({9, 6}, start);
   }
+  // The original point and triangle writers modify only plane 2.
+  // Project relative to each eye but select marks once about the head.
+  auto ground_vertex = [&](double x, double z) {
+    auto axis = [&](size_t i) {
+      const auto& m = f.camera.rot;
+      return (x * m[3*i] - f.camera.y * m[3*i+1] + z * m[3*i+2] - target.eye[i])
+             * f.camera.scale[i];
+    };
+    return V3{axis(0) / widen, axis(1) / heighten, axis(2)};
+  };
+  auto dot = [&](double x, double z, int width) {
+    const auto q = ground_vertex(x, z);
+    if (q.z <= 0) return;
+    const auto start = s.buf.size();
+    quad(-q.x / q.z - width * half, 0.105 + 0.9 * q.y / q.z - py,
+         width * half, py * 0.5, 0);
+    s.batch({0, 4}, start);
+  };
+  auto patch = [&](double x, double z, const auto& corners, int scale) {
+    const auto start = s.buf.size();
+    for (size_t i = 0; i < 6; i += 2) {
+      const auto q = ground_vertex(x + scale * corners[i], z + scale * corners[i+1]);
+      s.push(q.x, q.y, q.z);
+    }
+    s.batch({0, 0, 0, true}, start);
+  };
+  detail.visit(f.camera.x, f.camera.y, f.camera.z, f.detail_ceiling, dot, patch);
   // Count scene inputs before clipping, including the ones behind the eye.
   size_t replaced = 0, unscaled = 0;
   std::map<uint16_t, size_t> retained;
@@ -984,7 +1022,8 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     }
   }
   for (const Prim& p : f.prims) {
-    if (p.object_type < replaced_types.size() && replaced_types[p.object_type]) {
+    if ((p.ground_mark && !detail.empty()) ||
+        (p.object_type < replaced_types.size() && replaced_types[p.object_type])) {
       ++replaced;
       continue;
     }

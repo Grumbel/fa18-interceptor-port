@@ -1010,7 +1010,9 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
     if (int32_t(sm.r32(0x5ad5e)) > -0x8000000) {
       call_c(0x2fa6c);  // the two ground-layer passes over the object list
       call_c(0x2fa7e);
+      const size_t marks = cap.prims.size();
       sub_3c1bc();
+      for (size_t i = marks; i < cap.prims.size(); ++i) cap.prims[i].ground_mark = true;
       if (sm.r8(0x5aaa5) != 0) {
         sub_272e4();
       } else if (sub_3add8() != 0) {
@@ -1123,6 +1125,8 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
   out.heighten = float(heighten);
   out.verts = cap.verts;
   out.prims.assign(cap.prims.begin() + sun_prims, cap.prims.end());
+  const int detail = sm.r8(0x5ab63);
+  out.detail_ceiling = detail == 0 ? 2048 : detail == 1 ? 3456 : 4608;
   out.backdrop = sm.r8(0x5ab93) ? 6 : 4;
   out.water_all_planes = sm.r8(0x5aaa8) != 0;
   out.view_rows = std::min(200, int(s16(sm.r16(0x5ac7c))) + 1);

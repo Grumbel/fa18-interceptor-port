@@ -52,6 +52,7 @@ struct Prim {
   // direction only (the sun, screen-space fills): drawn at infinity.
   float unit = 0;
   static constexpr uint16_t untagged = UINT16_MAX;  // zero is a valid scenario slot
+  bool ground_mark = false;
   uint16_t object_type = untagged;  // $5acac inside a captured model draw
 };
 
@@ -110,6 +111,7 @@ struct Frame {
   std::vector<Prim> prims;       // painter's order
   // Ground backdrop index (4 land, 6 open sea).
   uint8_t backdrop = 4;
+  int detail_ceiling = 2048;  // map units above the ground
   bool water_all_planes = false; // $5aaa8: water in colour `water_colour`
   uint8_t water_colour = 6;
   // Rows of the 3D view in the 200-row screen (the cockpit covers the rest).

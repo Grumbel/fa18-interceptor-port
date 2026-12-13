@@ -2873,6 +2873,7 @@ int main(int argc, char** argv) {
     std::ofstream out(scenery_path);
     if (!world::decode([&](uint32_t at) { return machine.r8(at); }, map, err) ||
         !scene.load_scenery({}, machine.disk_read("F-18 Interceptor"), &map, true, false, err) ||
+        !scene.load_ground_detail([&](uint32_t at) { return machine.r16(at); }) ||
         !scene.write_map_scenery(out) || !out.flush()) {
       fprintf(stderr, "cannot export scenery to %s: %s\n", scenery_path.c_str(), err.c_str());
       return 1;
@@ -2933,6 +2934,8 @@ int main(int argc, char** argv) {
       fprintf(stderr, "scenery: %s, using game-selected scenery\n", err.c_str());
       mapped = false;
     }
+    if (mapped && !host.gls.load_ground_detail([&](uint32_t at) { return machine.r16(at); }))
+      fprintf(stderr, "scenery: unrecognized ground detail tables, using captured marks\n");
     if ((mapped || haze || !buildings_path.empty()) &&
         !host.gls.load_scenery(buildings_path, machine.disk_read("F-18 Interceptor"),
                                 mapped ? &map : nullptr, !original_buildings, haze, err)) {

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "render/gl_scene.hpp"
+#include "render/ground_detail.hpp"
 #include "render/buildings.hpp"
 #include "native/mesh_viewer.hpp"
 #include "native/world.hpp"
@@ -54,6 +55,39 @@ void build_roads(mesh_viewer::Lod& lod) {
 }
 
 }  // namespace
+
+bool GlScene::load_ground_detail(const std::function<uint16_t(uint32_t)>& word) {
+  GroundDetail detail;
+  for (uint32_t i = 0; i < detail.distance.size(); i += 2) {
+    const auto pair = word(0x3c510 + i);
+    detail.distance[i] = uint8_t(pair >> 8);
+    detail.distance[i + 1] = uint8_t(pair);
+  }
+  for (auto d : detail.distance)
+    if (d < 1 || d > 9) return false;
+  uint32_t at = 0x3cebc;
+  auto next = [&]() {
+    const auto value = int16_t(word(at));
+    at += 2;
+    return value;
+  };
+  for (auto& tri : detail.corners)
+    for (auto& c : tri) c = next();
+  at = 0x3c910;
+  for (auto& band : detail.bands) {
+    const int count = next();
+    band.radius = next();
+    if (count < 1 || count > 128 || band.radius < 1 || band.radius > 9) return false;
+    for (int i = 0; i < count; ++i) {
+      GroundDetail::Mark mark{next(), next(), next()};
+      if (!mark.valid()) return false;
+      band.marks.push_back(mark);
+    }
+  }
+  if (at != 0x3cebc) return false;
+  set_ground_detail(std::move(detail));
+  return true;
+}
 
 bool GlScene::load_scenery(const std::string& path, const std::vector<uint8_t>& exe,
                             const world::World* map, bool include_buildings, bool haze,

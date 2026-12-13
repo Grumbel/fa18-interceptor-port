@@ -60,6 +60,8 @@ for mapped, original in zip(read('mapped'), read('original')):
     assert original['placements'] == original['replaced'] == 0
     assert mapped['placements'] > 0 and mapped['replaced'] > 0
     assert original['moving'] == 0 and mapped['moving'] >= 1
-assert all(row['moving'] >= 2 for row in read('mission'))
+    # The rear cockpit view retains player-specific geometry.
+    assert mapped['retained'] == (22 if mapped['frame'] == 5713 else 0)
+assert all(row['moving'] >= 2 and row['retained'] == 0 for row in read('mission'))
 print('PASS')
 PY

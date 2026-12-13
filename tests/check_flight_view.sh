@@ -53,6 +53,11 @@ for time in 4000 4482.5; do
     2>"$tmp/chase$time.log"
   grep -q 'captured=0 replaced=0 retained=0 unscaled=0 moving=2' "$tmp/chase$time.log"
 done
+# Remove only the ground pattern and compare the low-altitude view.
+sed '/^detail$/,$d' "$tmp/map" >"$tmp/no-detail"
+echo end >>"$tmp/no-detail"
+"$build/fa18-view" "$tmp/water" "$tmp/flight" 4000 "$tmp/smooth.ppm" "$tmp/no-detail" --chase \
+  2>"$tmp/smooth.log"
 # Face the sun from two different positions. Its sky direction is fixed.
 cat >"$tmp/sun" <<'EOF'
 fa18-flight 1
@@ -182,6 +187,11 @@ for time in (4000, 4482.5):
     assert region.count(bytes.fromhex('555555')) > 1500
     black = region.count(bytes(3))
     assert black > 7000 if time == 4000 else black < 1000
+smooth, detailed = view('smooth'), view('chase4000')
+marks = [(smooth[k:k+3], detailed[k:k+3]) for k in range(0, len(smooth), 3)
+         if smooth[k:k+3] != detailed[k:k+3]]
+assert len(marks) > 30
+assert set(marks) == {(land, bytes(3)), (sea, bytes.fromhex('888888'))}
 sun = bytes.fromhex('dd9922')
 assert 2100 < view('sun1').count(sun) < 2200
 assert view('sun1') == view('sun2')

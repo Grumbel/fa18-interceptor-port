@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "render/flight.hpp"
 #include "render/free_camera.hpp"
+#include "render/ground_detail.hpp"
 
 #include <cmath>
 #include <iostream>
@@ -59,6 +60,32 @@ int main() {
   spectator.look(0, 14400);
   spectator.move(1, 0, 0, 200);
   if (spectator.eye.y != kUnitsPerMetre || spectator.eye.rot[7] > -0.99f) return 1;
+
+  // The same patch repeats at the next grid origin. It changes shape
+  // at altitude 128, becomes a dot above 512 and vanishes at the ceiling.
+  GroundDetail detail;
+  detail.distance.fill(1);
+  for (auto& band : detail.bands) {
+    band.radius = 2;
+    band.marks.push_back({100, 100, -16});
+  }
+  std::stringstream encoded;
+  detail.write(encoded);
+  std::string tag;
+  GroundDetail decoded;
+  if (!(encoded >> tag) || tag != "detail" || !decoded.read(encoded)) return 1;
+  auto mark = [&](int height) {
+    int result = 0;
+    decoded.visit(2048 * 256 + 0.5, height * 256, 0, 2048,
+                  [&](double, double, int width) { result = width; },
+                  [&](double x, double, const auto& corners, int scale) {
+                    if (x == 25599.5 && &corners == &decoded.corners[height <= 128 ? 3 : 2])
+                      result = scale;
+                  });
+    return result;
+  };
+  if (mark(128) != 32 || mark(129) != 256 || mark(512) != 256 ||
+      mark(513) != 2 || mark(2048) != 2 || mark(2049) != 0) return 1;
 
   terrain::Terrain source, loaded;
   source.far[2][4].polys.push_back({{{-100, 8}, {20, 8}, {20, -7}}});

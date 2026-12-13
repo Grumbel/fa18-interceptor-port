@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <iosfwd>
 #include <memory>
 #include <string>
@@ -25,6 +26,7 @@ namespace render {
 using GetProc = void* (*)(const char*);
 
 struct Placement;
+struct GroundDetail;
 
 struct Rect {
   int x = 0, y = 0, w = 0, h = 0;  // window pixels, origin top left
@@ -38,6 +40,7 @@ class GlScene {
   bool init(GetProc proc, std::string& err);
   bool load_scenery(const std::string& path, const std::vector<uint8_t>& exe,
                       const world::World* map, bool include_buildings, bool haze, std::string& err);
+  bool load_ground_detail(const std::function<uint16_t(uint32_t)>& word);
   // Portable map assets for standalone playback. Load before init().
   bool write_map_scenery(std::ostream& out) const;
   bool read_map_scenery(std::istream& in);
@@ -88,6 +91,7 @@ class GlScene {
   Stats last_stats() const;
 
  private:
+  void set_ground_detail(GroundDetail detail);
   bool set_scenery(std::vector<Placement> placements, const std::array<bool, 128>& mapped,
                    const std::vector<mesh_viewer::Model>& models, bool haze, std::string& err);
   struct Impl;
