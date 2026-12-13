@@ -1,6 +1,7 @@
 # Can the flight renderer run from state alone?
 
-**Only the terrain preview can.** Every interactive flight picture in the new renderer
+**Standalone playback can draw terrain and selected static scenery.**
+Every interactive flight picture in the new renderer
 requires a second machine to run the game's scene code. OpenGL owns the
 rasterization. The port owns only part of the scene construction. Neither
 a native C++ translation of a draw routine nor a corrected vertex recovered
@@ -15,23 +16,24 @@ as the simulation and as a separate reference for tests.
 
 ## Standalone terrain playback
 
-Build the desktop OpenGL targets and record one flight. Keep the terrain
-file local like the disk it came from. The first command reads the water
-tables after loading the disk. The second runs the simulation with the
-original renderer and records the player's pose at game-frame entry.
+Build the desktop OpenGL targets and record one flight. Keep both asset
+files local like the disk they came from. Export water and scenery
+separately, then run the simulation with the
+original renderer and record the player's pose at game-frame entry.
 
 ```sh
 cmake -B build
 cmake --build build --target fa18 fa18-view
 ./build/fa18 --terrain-dump /tmp/water.txt "$ADF"
+./build/fa18 --scenery-dump /tmp/scenery.txt "$ADF"
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build/fa18 --fast --det-timing \
   --script tests/scenarios/aero_all.txt --frames 4510 --flight-log /tmp/flight.txt "$ADF"
 SDL_VIDEODRIVER=offscreen FA18_SCENE_AUDIT=1 ./build/fa18-view \
-  /tmp/water.txt /tmp/flight.txt 4482.5 /tmp/shoreline.ppm
+  /tmp/water.txt /tmp/flight.txt 4482.5 /tmp/shoreline.ppm /tmp/scenery.txt
 ```
 
-The last command takes just two data files and a time in emulated video
-frames. It writes a 1280×720 PPM. Frame 4000 shows the low, level view.
+The last command samples time in emulated video frames and writes a
+1280×720 PPM. Omit the final argument for terrain alone. Frame 4000 shows the low, level view.
 At 4482.5 the aircraft is inverted above the shoreline. The audit reports
 the newer sample time, 1,393 water triangles and zero captured primitives
 on the reference disk.
@@ -45,6 +47,15 @@ on the reference disk.
   (N or F), tile row and column, vertex count and integer X/Z pairs in
   world units. The final line is `end`. The backend triangulates these in
   world space and selects the detailed near grid in the overlapping area.
+* `fa18-scenery 1` stores 43 static mesh types and 403 map placements
+  on the reference disk. The exporter uses the existing offline model
+  decoder, which executes translated polygon handlers during export.
+  It resolves pavement and paint colours and triangulates the nearest
+  detail level once. Each `mesh TYPE BATCHES` contains batches of triangles
+  (T), lines (L) or points (P) with palette index, vertex count and local
+  XYZ triples in world units. Each `place TYPE X Z` uses map units (256
+  world units). The file ends with `end`. Playback selects placements
+  within 20 km and requires a 24-bit depth buffer for scenery.
 * [flight.cpp](../src/render/flight.cpp) interpolates positions and takes
   the shortest quaternion arc between attitudes. It rotates the seat
   offset into world space before adding it to the player position. No
@@ -54,12 +65,14 @@ on the reference disk.
   backend and SDL. Game-dependent map selection and model loading live in
   [scenery.cpp](../src/render/scenery.cpp), outside that target. The
   viewer uses a fixed daytime palette, forward cockpit projection and
-  land backdrop. Open-ocean selection, other view modes, objects, effects,
+  land backdrop. Open-ocean selection, other view modes, roads, other bridges, moving objects, effects,
   cockpit and HUD are still missing. No fallback image is used.
 
 Run `tests/check_flight_view.sh ORIGINAL.adf [build-directory]` to compare
 RAM histories with recording enabled and disabled, then check the horizon,
-shoreline and interpolation across the angle wrap. CTest's `flight_view`
+shoreline and interpolation across the angle wrap. The test checks runway
+and paint colours and removes buildings and suspension bridge placements
+in separate views to confirm their visible contribution. CTest's `flight_view`
 also exercises the format and camera math without an ADF or GL context.
 
 ## Dependency inventory

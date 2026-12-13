@@ -11,6 +11,8 @@
 #include <cstring>
 #include <numbers>
 #include <map>
+#include <iomanip>
+#include <limits>
 
 namespace render {
 namespace {
@@ -526,6 +528,80 @@ bool GlScene::set_scenery(std::vector<Placement> placements, const std::array<bo
   }
   p_->mapped = mapped;
   p_->haze = haze;
+  p_->placements = std::move(placements);
+  p_->meshes = std::move(meshes);
+  return true;
+}
+
+// Store each model once in local world units. The viewer still performs
+// range selection, camera-relative transforms and depth testing per frame.
+bool GlScene::write_map_scenery(std::ostream& out) const {
+  out << "fa18-scenery 1\n" << std::setprecision(std::numeric_limits<double>::max_digits10);
+  for (const auto& [type, mesh] : p_->meshes) {
+    out << "mesh " << type << ' ' << mesh.batches.size() << '\n';
+    for (const auto& b : mesh.batches) {
+      const char kind = b.mode == GL_TRIANGLES ? 'T' : b.mode == GL_LINES ? 'L' : 'P';
+      out << kind << ' ' << int(b.op.set) << ' ' << b.count << '\n';
+      for (int i = 0; i < b.count; ++i) {
+        const auto& v = mesh.vertices[size_t(b.first + i)];
+        out << v.x << ' ' << v.y << ' ' << v.z << '\n';
+      }
+    }
+  }
+  for (const auto& b : p_->placements) {
+    if (!b.type || b.yaw != 0) return false;
+    out << "place " << b.type << ' ' << b.x << ' ' << b.z << '\n';
+  }
+  return bool(out << "end\n");
+}
+
+bool GlScene::read_map_scenery(std::istream& in) {
+  std::string tag;
+  int version;
+  if (!(in >> tag >> version) || tag != "fa18-scenery" || version != 1) return false;
+  std::map<int, StaticMesh> meshes;
+  std::vector<Placement> placements;
+  std::array<bool, 128> mapped{};
+  int remaining = 1000000;
+  while (in >> tag && tag != "end") {
+    int type;
+    if (!(in >> type) || type <= 0 || type >= int(mapped.size())) return false;
+    if (tag == "place") {
+      int32_t x, z;
+      if (!(in >> x >> z) || !meshes.contains(type) || placements.size() >= 65536) return false;
+      Placement b{};
+      b.type = type;
+      b.x = x;
+      b.z = z;
+      placements.push_back(b);
+      mapped[size_t(type)] = true;
+      continue;
+    }
+    int batches;
+    if (tag != "mesh" || meshes.contains(type) || !(in >> batches) ||
+        batches <= 0 || batches > remaining) return false;
+    auto& mesh = meshes[type];
+    for (int i = 0; i < batches; ++i) {
+      char kind;
+      int pen, count;
+      if (!(in >> kind >> pen >> count) || pen < 0 || pen > 15 ||
+          count <= 0 || count > remaining) return false;
+      const int stride = kind == 'T' ? 3 : kind == 'L' ? 2 : kind == 'P' ? 1 : 0;
+      if (!stride || count % stride) return false;
+      remaining -= count;
+      const GLenum mode = stride == 3 ? GL_TRIANGLES : stride == 2 ? GL_LINES : GL_POINTS;
+      mesh.batches.push_back({{uint8_t(pen), uint8_t(15 ^ pen)},
+                              GLint(mesh.vertices.size()), count, mode});
+      for (int j = 0; j < count; ++j) {
+        V3 v;
+        if (!(in >> v.x >> v.y >> v.z) || std::abs(v.x) > 1e12 ||
+            std::abs(v.y) > 1e12 || std::abs(v.z) > 1e12) return false;
+        mesh.vertices.push_back(v);
+      }
+    }
+  }
+  if (!in || tag != "end" || !(in >> std::ws).eof()) return false;
+  p_->mapped = mapped;
   p_->placements = std::move(placements);
   p_->meshes = std::move(meshes);
   return true;

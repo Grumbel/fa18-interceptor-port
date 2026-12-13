@@ -17,8 +17,9 @@ training, qualification, missions and the flight log (saved to disk).
 ## OpenGL renderer status
 
 The standalone [fa18-view](docs/renderer_audit.md#standalone-terrain-playback)
-renders a forward view of the sky and shoreline from recorded player poses
-and water polygons. Playback runs without the game or its drawing code.
+renders recorded player poses with sky, shoreline and optional static
+scenery exported by `--scenery-dump`. Playback draws buildings, runways,
+hills and the suspension bridge without the game or its drawing code.
 
 The interactive new renderer still runs the game’s scene code on a second
 machine. The [renderer audit](docs/renderer_audit.md) traces the remaining

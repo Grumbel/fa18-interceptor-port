@@ -12,8 +12,7 @@
 namespace {
 constexpr int width = 1280, height = 720;
 
-bool draw(const terrain::Terrain& terrain, const render::Frame& frame, const char* path) {
-  render::GlScene scene;
+bool draw(render::GlScene& scene, const terrain::Terrain& terrain, const render::Frame& frame, const char* path) {
   std::string error;
   if (!scene.init(SDL_GL_GetProcAddress, error)) {
     std::cerr << error << '\n';
@@ -21,10 +20,10 @@ bool draw(const terrain::Terrain& terrain, const render::Frame& frame, const cha
   }
   scene.set_terrain(terrain);
   // Standard daytime flight palette, independent of Amiga scanout.
-  uint32_t palette[16]{};
-  palette[4] = 0x115511;
-  palette[5] = 0x444477;
-  palette[6] = 0x003366;
+  const uint32_t palette[16] = {
+    0x000000, 0x880000, 0x888888, 0x111111, 0x115511, 0x444477, 0x003366, 0x444444,
+    0x555555, 0xdd9922, 0x666666, 0x003300, 0x333333, 0x777777, 0x777777, 0x333333
+  };
   scene.begin(width, height);
   scene.draw_scene(frame, palette, {0, 0, width, height});
   std::vector<uint8_t> rgb;
@@ -38,8 +37,8 @@ bool draw(const terrain::Terrain& terrain, const render::Frame& frame, const cha
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 5) {
-    std::cerr << "usage: fa18-view TERRAIN FLIGHT FRAME OUTPUT.ppm\n";
+  if (argc != 5 && argc != 6) {
+    std::cerr << "usage: fa18-view TERRAIN FLIGHT FRAME OUTPUT.ppm [SCENERY]\n";
     return 2;
   }
   char* end = nullptr;
@@ -55,6 +54,14 @@ int main(int argc, char** argv) {
     std::cerr << "invalid terrain file " << argv[1] << '\n';
     return 1;
   }
+  render::GlScene scene;
+  if (argc == 6) {
+    std::ifstream scenery(argv[5]);
+    if (!scene.read_map_scenery(scenery)) {
+      std::cerr << "invalid scenery file " << argv[5] << '\n';
+      return 1;
+    }
+  }
   frame.widen = float(width) / (height * 4.f / 3.f);
   const auto& eye = frame.camera;
   std::cerr << std::setprecision(12) << "eye " << eye.x << ' ' << eye.y << ' ' << eye.z << '\n';
@@ -64,12 +71,13 @@ int main(int argc, char** argv) {
   }
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+  if (scene.needs_depth()) SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
   SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
   SDL_Window* window = SDL_CreateWindow("Flight view", 0, 0, width, height,
                                          SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
   SDL_GLContext context = window ? SDL_GL_CreateContext(window) : nullptr;
   if (!context) std::cerr << SDL_GetError() << '\n';
-  const bool ok = context && draw(terrain, frame, argv[4]);
+  const bool ok = context && draw(scene, terrain, frame, argv[4]);
   if (context) SDL_GL_DeleteContext(context);
   if (window) SDL_DestroyWindow(window);
   SDL_Quit();

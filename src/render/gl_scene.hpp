@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <vector>
@@ -37,6 +38,9 @@ class GlScene {
   bool init(GetProc proc, std::string& err);
   bool load_scenery(const std::string& path, const std::vector<uint8_t>& exe,
                       const world::World* map, bool include_buildings, bool haze, std::string& err);
+  // Portable map assets for standalone playback. Load before init().
+  bool write_map_scenery(std::ostream& out) const;
+  bool read_map_scenery(std::istream& in);
   bool needs_depth() const;
   void set_terrain(const terrain::Terrain& t);
 

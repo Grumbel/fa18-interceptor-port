@@ -2357,6 +2357,7 @@ void usage() {
           "  --mesh-dump DIR  decode the object models, write one PPM per LOD to DIR\n"
           "  --world-dump FILE  write the world database (object maps, missions) as text\n"
           "  --flight-log FILE  record player poses for standalone rendering\n"
+          "  --scenery-dump FILE  export static map meshes and placements\n"
           "  --terrain-dump FILE  export water polygons for standalone rendering\n"
           "  --map-dump FILE  top-down map (water, objects) of the world as PPM\n"
           "  --det-timing     deterministic timing for replay comparisons\n"
@@ -2457,7 +2458,7 @@ int main(int argc, char** argv) {
   bool interpret = false, vbl_time = false, det_timing = false;
   int ram_hash = 0, ram_dump_frame = 0;
   int state_dump_frame = 0;
-  std::string state_dump_path, flight_path, terrain_path;
+  std::string state_dump_path, flight_path, terrain_path, scenery_path;
   std::string ram_dump_path, mesh_dump_dir, world_dump_path, world_path, buildings_path, map_dump_path;
   std::string native_mode = "on";
   bool grab_mouse = false;
@@ -2527,6 +2528,7 @@ int main(int argc, char** argv) {
     else if (a == "--buildings" && i + 1 < argc) buildings_path = argv[++i];
     else if (a == "--world" && i + 1 < argc) world_path = argv[++i];
     else if (a == "--flight-log" && i + 1 < argc) flight_path = argv[++i];
+    else if (a == "--scenery-dump" && i + 1 < argc) scenery_path = argv[++i];
     else if (a == "--terrain-dump" && i + 1 < argc) terrain_path = argv[++i];
     else if (a == "--map-dump" && i + 1 < argc) map_dump_path = argv[++i];
     else if (a == "--grab") grab_mouse = true;
@@ -2757,6 +2759,19 @@ int main(int argc, char** argv) {
       return 1;
     }
     std::ofstream(world_dump_path) << world::to_text(w);
+    return 0;
+  }
+  if (!scenery_path.empty()) {
+    world::World map;
+    render::GlScene scene;
+    std::string err;
+    std::ofstream out(scenery_path);
+    if (!world::decode([&](uint32_t at) { return machine.r8(at); }, map, err) ||
+        !scene.load_scenery({}, machine.disk_read("F-18 Interceptor"), &map, true, false, err) ||
+        !scene.write_map_scenery(out) || !out.flush()) {
+      fprintf(stderr, "cannot export scenery to %s: %s\n", scenery_path.c_str(), err.c_str());
+      return 1;
+    }
     return 0;
   }
   if (!terrain_path.empty()) {
