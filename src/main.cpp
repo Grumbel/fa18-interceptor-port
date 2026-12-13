@@ -2759,7 +2759,7 @@ int main(int argc, char** argv) {
       return 1;
     }
     std::string err;
-    if (!host.gls.load_buildings(buildings_path, err)) {
+    if (!host.gls.load_buildings(buildings_path, machine.disk_read("F-18 Interceptor"), err)) {
       fprintf(stderr, "%s\n", err.c_str());
       return 1;
     }

@@ -15,6 +15,7 @@ namespace render {
 struct Building {
   double x, z, width, length, height, yaw;
   int wall, side, roof;
+  int type = 0;  // 0 for a box, otherwise a static object table index
 };
 
 inline bool load_buildings(const std::string& path, std::vector<Building>& out, std::string& err) {
@@ -30,11 +31,20 @@ inline bool load_buildings(const std::string& path, std::vector<Building>& out, 
     std::string extra;
     auto pen = [](int i) { return i >= 0 && i < 16; };
     auto size = [](double d) { return d > 0 && d <= 10000; };
-    if (!(row >> b.x >> b.z >> b.width >> b.length >> b.height >> b.yaw
-              >> b.wall >> b.side >> b.roof) || (row >> extra) ||
+    bool valid;
+    if (row.peek() == 'm') {
+      std::string keyword;
+      valid = (row >> keyword >> b.type >> b.x >> b.z >> b.yaw) &&
+              keyword == "model" && b.type >= 17 && b.type <= 117;
+    } else {
+      valid = (row >> b.x >> b.z >> b.width >> b.length >> b.height >> b.yaw
+                   >> b.wall >> b.side >> b.roof) &&
+              size(b.width) && size(b.length) && size(b.height) &&
+              pen(b.wall) && pen(b.side) && pen(b.roof);
+    }
+    if (!valid || (row >> extra) ||
         !(b.x >= 0 && b.x < 2097152 && b.z >= 0 && b.z < 2097152) ||
-        !size(b.width) || !size(b.length) || !size(b.height) ||
-        !(std::abs(b.yaw) <= 360) || !pen(b.wall) || !pen(b.side) || !pen(b.roof)) {
+        !(std::abs(b.yaw) <= 360)) {
       err = path + ":" + std::to_string(number) + ": invalid building";
       return false;
     }

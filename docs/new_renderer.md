@@ -172,3 +172,35 @@ shadow machine. See [mesh format](mesh_format.md) for the model streams.
 
 Run tests/check_buildings.sh ORIGINAL.adf to check file order, RAM hashes
 and visibility of the original tower shaft against near and far walls.
+
+### Placing models from the disk
+
+    ./build/fa18 --renderer new --buildings examples/skyline.buildings ORIGINAL.adf
+
+A placement file can mix boxes with records of the following form.
+
+    model TYPE X Z yaw
+
+TYPE is a static object table index (17–117), as printed under
+`type` by `--mesh-dump`. X and Z locate the model origin. Yaw uses
+the box convention above. The example uses types 73, 74 and 86.
+Only placements go in the file. The mesh viewer decoder reads the
+models from the supplied game executable at startup.
+
+The renderer caches the first decoded detail level per requested type.
+It triangulates polygons in object space and draws their triangles,
+lines and points double-sided with depth testing. Lines and points are
+one GL pixel wide. Masked and XOR operations depend on prior drawing
+and are omitted. Distant ground patches use a different transform and
+are rejected, as are types with no usable geometry. The viewer explores
+multiple drawing branches, so animated parts and coplanar details can
+differ from the game's current view.
+
+For a regular model, let s be the low nibble of mesh byte 6 and d
+the dispatch shift at `$5adb0`. In `render_body` the shifts at
+`-6(a6)` and `-8(a6)` sum to s + d across all three distance bands.
+The dispatch shift cancels when converting the transformed vertices
+back to world units. The resulting scale is 256 / 2^s internal units
+per decoded coordinate. Type 73 has s = 1 and a height of 800, giving
+152.4 m. The building test compares this tower against a box with
+independently specified metric dimensions, excluding its flat shadow.

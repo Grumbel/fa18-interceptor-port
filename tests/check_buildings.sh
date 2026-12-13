@@ -35,9 +35,20 @@ if cmp -s "$tmp/base.ppm" "$tmp/sample.ppm"; then
   echo "No buildings visible" >&2
   exit 1
 fi
+# Type 73 is 160 x 800 x 160 model units at shift 1.
+echo 'model 73 1069150 1091720 28' >"$tmp/model"
+echo '1069150 1091720 30.48 30.48 152.4 28 10 13 8' >"$tmp/box"
+run model --buildings "$tmp/model"
+run box --buildings "$tmp/box"
+skyline="$repo/examples/skyline.buildings"
+tac "$skyline" >"$tmp/backwards"
+run skyline --buildings "$skyline"
+run backwards --buildings "$tmp/backwards"
+cmp "$tmp/skyline.ppm" "$tmp/backwards.ppm"
 export FA18_VR_SIM=0,0,0,90,480,64
 run stereo --vr
 run added --vr --buildings "$sample"
+run models --vr --buildings "$skyline"
 
 python3 - "$tmp" <<'PY'
 from pathlib import Path
@@ -68,7 +79,19 @@ def eyes(name):
         return [b''.join(data[y*w*3+x:y*w*3+x+w*3//2] for y in range(h))
                 for x in (0, w*3//2)]
 
-for before, after in zip(eyes('stereo'), eyes('added')):
-    assert before != after
+# The model includes a ground shadow. Compare above the horizon.
+def above(name):
+    with (Path(sys.argv[1]) / (name + '.ppm')).open('rb') as f:
+        assert f.readline().strip() == b'P6'
+        w, h = map(int, f.readline().split())
+        assert f.readline().strip() == b'255'
+        return f.read(w * 3 * int(h * .44))
+
+reference = above('box')
+assert reference != above('base')
+assert sum(a != b for a, b in zip(reference, above('model'))) < 60
+for name in ('added', 'models'):
+    for before, after in zip(eyes('stereo'), eyes(name)):
+        assert before != after
 print('PASS')
 PY

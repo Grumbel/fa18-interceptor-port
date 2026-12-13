@@ -1,6 +1,7 @@
 #include "render/gl_scene.hpp"
 
 #include "native/terrain.hpp"
+#include "native/mesh_viewer.hpp"
 #include "render/buildings.hpp"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <numbers>
+#include <map>
 
 namespace render {
 namespace {
@@ -27,6 +29,8 @@ using GLchar = char;
 using GLubyte = unsigned char;
 
 enum : GLenum {
+  GL_POINTS = 0,
+  GL_LINES = 1,
   GL_TRIANGLES = 0x0004,
   GL_ONE = 1,
   GL_ONE_MINUS_SRC_ALPHA = 0x0303,
@@ -171,6 +175,7 @@ uniform float u_near;
 uniform mat3 u_clip;
 void main() {
   vec3 c = u_clip * (u_m * (a_pos + u_off));
+  gl_PointSize = 1.0;
   // Infinite far projection only for the metric depth pass.
   gl_Position = vec4(c.xy, u_near > 0.0 ? c.z - 2.0 * u_near : 0.0, c.z);
 }
@@ -270,11 +275,67 @@ void ear_clip(const std::vector<std::pair<double, double>>& p, std::vector<int>&
   for (size_t i = 1; i + 1 < idx.size(); ++i) tris.insert(tris.end(), {idx[0], idx[i], idx[i + 1]});
 }
 
+void triangulate(const std::vector<V3>& v, std::vector<std::pair<double, double>>& flat,
+                 std::vector<int>& tris) {
+  V3 n{0, 0, 0};
+  for (size_t i = 0; i < v.size(); ++i) {
+    const V3 &a = v[i], &b = v[(i + 1) % v.size()];
+    n.x += (a.y - b.y) * (a.z + b.z);
+    n.y += (a.z - b.z) * (a.x + b.x);
+    n.z += (a.x - b.x) * (a.y + b.y);
+  }
+  const double nx = std::fabs(n.x), ny = std::fabs(n.y), nz = std::fabs(n.z);
+  flat.clear();
+  for (const V3& q : v) {
+    if (nx >= ny && nx >= nz) flat.push_back({q.y, q.z});
+    else if (ny >= nz) flat.push_back({q.x, q.z});
+    else flat.push_back({q.x, q.y});
+  }
+  tris.clear();
+  ear_clip(flat, tris);
+}
+
 struct Batch {
   PlaneOp op;
   GLint first = 0;
   GLsizei count = 0;
+  GLenum mode = GL_TRIANGLES;
 };
+
+struct StaticMesh {
+  std::vector<V3> vertices;
+  std::vector<Batch> batches;
+};
+
+// The viewer has undone its temporary pool shift. At every detail band
+// the two shifts at -6 and -8 in render_body sum to the low nibble of
+// mesh byte 6 plus the dispatch shift, which cancels in world units.
+StaticMesh static_mesh(const mesh_viewer::Lod& lod) {
+  StaticMesh result;
+  const double unit = std::ldexp(256.0, -lod.scale_shift);
+  std::vector<V3> v;
+  std::vector<std::pair<double, double>> flat;
+  std::vector<int> tris;
+  for (const auto& p : lod.prims) {
+    // Operations that depend on the previous palette index cannot be
+    // resolved independently of draw order.
+    if (p.mask != 15 || p.xr) continue;
+    v.clear();
+    for (auto q : p.v) v.push_back({q.x * unit, q.y * unit, q.z * unit});
+    const GLint first = GLint(result.vertices.size());
+    GLenum mode = GL_TRIANGLES;
+    if (p.kind == mesh_viewer::Prim::Poly) {
+      triangulate(v, flat, tris);
+      for (int i : tris) result.vertices.push_back(v[size_t(i)]);
+    } else {
+      mode = p.kind == mesh_viewer::Prim::Line ? GL_LINES : GL_POINTS;
+      result.vertices.insert(result.vertices.end(), v.begin(), v.end());
+    }
+    const GLsizei count = GLsizei(result.vertices.size()) - first;
+    if (count) result.batches.push_back({{p.colour, uint8_t(15 ^ p.colour)}, first, count, mode});
+  }
+  return result;
+}
 
 }  // namespace
 
@@ -282,6 +343,7 @@ struct GlScene::Impl {
   GL gl{};
   GLint u_near = -1;
   std::vector<Building> buildings;
+  std::map<int, StaticMesh> meshes;
   std::vector<float> occluders;
   std::vector<Batch> faces;
   void append_buildings(double x, double y, double z);
@@ -378,22 +440,22 @@ struct GlScene::Impl {
       gl.StencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
       gl.StencilMask(4);
       gl.StencilFunc(GL_EQUAL, 12, 8);
-      gl.DrawArrays(GL_TRIANGLES, b.first, b.count);
+      gl.DrawArrays(b.mode, b.first, b.count);
       gl.StencilFunc(GL_EQUAL, 0, 8);
-      gl.DrawArrays(GL_TRIANGLES, b.first, b.count);
+      gl.DrawArrays(b.mode, b.first, b.count);
       return;
     }
     if (b.op.set | b.op.clr) {
       gl.StencilFunc(GL_ALWAYS, b.op.set, 0xFF);
       gl.StencilMask(GLuint(b.op.set | b.op.clr));
       gl.StencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-      gl.DrawArrays(GL_TRIANGLES, b.first, b.count);
+      gl.DrawArrays(b.mode, b.first, b.count);
     }
     if (b.op.xr) {
       gl.StencilFunc(GL_ALWAYS, 0, 0xFF);
       gl.StencilMask(b.op.xr);
       gl.StencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
-      gl.DrawArrays(GL_TRIANGLES, b.first, b.count);
+      gl.DrawArrays(b.mode, b.first, b.count);
     }
   }
 };
@@ -401,8 +463,27 @@ struct GlScene::Impl {
 GlScene::GlScene() : p_(std::make_unique<Impl>()) {}
 GlScene::~GlScene() = default;
 
-bool GlScene::load_buildings(const std::string& path, std::string& err) {
-  return render::load_buildings(path, p_->buildings, err);
+bool GlScene::load_buildings(const std::string& path, const std::vector<uint8_t>& exe, std::string& err) {
+  std::vector<Building> buildings;
+  if (!render::load_buildings(path, buildings, err)) return false;
+  std::map<int, StaticMesh> meshes;
+  std::vector<mesh_viewer::Model> models;
+  for (const Building& b : buildings) {
+    if (!b.type || meshes.contains(b.type)) continue;
+    if (models.empty() && !exe.empty()) models = mesh_viewer::load_models(exe);
+    auto it = std::find_if(models.begin(), models.end(), [&](const auto& model) {
+      return std::find(model.types.begin(), model.types.end(), b.type) != model.types.end();
+    });
+    if (it != models.end() && !it->distant && !it->lods.empty())
+      meshes.emplace(b.type, static_mesh(it->lods.front()));
+    if (!meshes.contains(b.type) || meshes.at(b.type).vertices.empty()) {
+      err = path + ": no supported static geometry for type " + std::to_string(b.type);
+      return false;
+    }
+  }
+  p_->buildings = std::move(buildings);
+  p_->meshes = std::move(meshes);
+  return true;
 }
 
 bool GlScene::has_buildings() const { return !p_->buildings.empty(); }
@@ -414,6 +495,17 @@ void GlScene::Impl::append_buildings(double x, double y, double z) {
     const double dx = b.x * 256 - x, dz = b.z * 256 - z;
     if (std::hypot(dx, dz) > 20000 * kUnitsPerMetre) continue;
     const double c = std::cos(b.yaw), sn = std::sin(b.yaw);
+    if (b.type) {
+      const auto& mesh = meshes.at(b.type);
+      const GLint first = GLint(buf.size() / 3);
+      for (const V3& v : mesh.vertices)
+        push(dx + c * v.x - sn * v.z, v.y - y, dz + sn * v.x + c * v.z);
+      for (auto batch : mesh.batches) {
+        batch.first += first;
+        faces.push_back(batch);
+      }
+      continue;
+    }
     V3 corners[8];
     for (int i = 0; i < 8; ++i) {
       const double u = (i & 1 ? .5 : -.5) * b.width * kUnitsPerMetre;
@@ -664,22 +756,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
       case Prim::Poly: {
         // triangulate in the polygon's plane (it may be concave and may
         // pass behind the eye)
-        V3 n{0, 0, 0};
-        for (size_t i = 0; i < v.size(); ++i) {
-          const V3 &a = v[i], &b = v[(i + 1) % v.size()];
-          n.x += (a.y - b.y) * (a.z + b.z);
-          n.y += (a.z - b.z) * (a.x + b.x);
-          n.z += (a.x - b.x) * (a.y + b.y);
-        }
-        const double nx = std::fabs(n.x), ny = std::fabs(n.y), nz = std::fabs(n.z);
-        flat.clear();
-        for (const V3& q : v) {
-          if (nx >= ny && nx >= nz) flat.push_back({q.y, q.z});
-          else if (ny >= nz) flat.push_back({q.x, q.z});
-          else flat.push_back({q.x, q.y});
-        }
-        tris.clear();
-        ear_clip(flat, tris);
+        triangulate(v, flat, tris);
         for (int i : tris) s.push(v[size_t(i)].x, v[size_t(i)].y, v[size_t(i)].z);
         // Preserve the painter pass verbatim. Only actual triangles have
         // meaningful depth, unlike the screen-space strokes added below.
