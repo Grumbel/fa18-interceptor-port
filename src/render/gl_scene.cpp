@@ -350,9 +350,10 @@ struct StaticMesh {
 // The viewer has undone its temporary pool shift. At every detail band
 // the two shifts at -6 and -8 in render_body sum to the low nibble of
 // mesh byte 6 plus the dispatch shift, which cancels in world units.
-StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer) {
+StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer, bool distant) {
   StaticMesh result;
-  const double unit = std::ldexp(256.0, -lod.scale_shift);
+  // Distant headers are six bytes. The next word is X, not a shift.
+  const double unit = distant ? 256.0 : std::ldexp(256.0, -lod.scale_shift);
   std::vector<V3> v;
   std::vector<std::pair<double, double>> flat;
   std::vector<int> tris;
@@ -363,7 +364,9 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer) {
     // then toggles bit 1 for the paint (12 -> 14). Resolve those pens
     // explicitly so overlapping strips and repeated lists are idempotent.
     uint8_t pen = p.colour;
-    if (layer == Layer::Pavement && p.mask == 8 && p.colour == 8 && !p.xr)
+    if (layer == Layer::Ground && p.mask == 3 && !p.xr)
+      pen = p.index(4);
+    else if ((layer == Layer::Pavement || layer == Layer::Road) && p.mask == 8 && p.colour == 8 && !p.xr)
       pen = 12;
     else if (layer == Layer::Markings && p.mask == 2 && p.xr == 2)
       pen = 14;
@@ -378,6 +381,10 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer) {
       for (const auto& q : p.v) key.push_back({q.x, q.y, q.z});
       if (!seen.emplace(p.kind, pen, std::move(key)).second) continue;
     }
+    // Some road lists reserve coincident vertices for runtime edits.
+    if (layer == Layer::Road && std::all_of(p.v.begin(), p.v.end(), [&](const auto& q) {
+          return q.x == p.v.front().x && q.z == p.v.front().z;
+        })) continue;
     v.clear();
     for (auto q : p.v) v.push_back({q.x * unit, q.y * unit, q.z * unit});
     const GLint first = GLint(result.vertices.size());
@@ -412,7 +419,7 @@ struct GlScene::Impl {
   std::vector<Placement> placements;
   std::map<int, StaticMesh> meshes;
   std::vector<float> occluders;
-  std::vector<Batch> pavement, markings, faces;
+  std::vector<Batch> ground, roads, pavement, markings, faces;
   void append_scenery(double x, double y, double z);
   GLuint scene_prog = 0, image_prog = 0, vbo = 0;
   GLint u_m = -1, u_off = -1, u_clip = -1, u_colour = -1, u_image = -1, u_tex = -1, u_image_clip = -1;
@@ -537,8 +544,8 @@ bool GlScene::set_scenery(std::vector<Placement> placements, const std::array<bo
     auto it = std::find_if(models.begin(), models.end(), [&](const auto& model) {
       return std::find(model.types.begin(), model.types.end(), b.type) != model.types.end();
     });
-    if (it != models.end() && !it->distant && !it->lods.empty())
-      meshes.emplace(b.type, static_mesh(it->lods.front(), layer_for(b.type)));
+    if (it != models.end() && !it->lods.empty())
+      meshes.emplace(b.type, static_mesh(it->lods.front(), layer_for(b.type), it->distant));
     if (!meshes.contains(b.type) || meshes.at(b.type).vertices.empty()) {
       err = "no supported static geometry for type " + std::to_string(b.type);
       return false;
@@ -629,6 +636,8 @@ bool GlScene::needs_depth() const { return p_->haze || !p_->placements.empty(); 
 
 void GlScene::Impl::append_scenery(double x, double y, double z) {
   submitted_placements = 0;
+  ground.clear();
+  roads.clear();
   pavement.clear();
   markings.clear();
   faces.clear();
@@ -644,7 +653,8 @@ void GlScene::Impl::append_scenery(double x, double y, double z) {
       for (const V3& v : mesh.vertices)
         push(dx + c * v.x - sn * v.z, v.y - y, dz + sn * v.x + c * v.z);
       const Layer layer = layer_for(b.type);
-      auto& destination = layer == Layer::Pavement ? pavement :
+      auto& destination = layer == Layer::Ground ? ground : layer == Layer::Road ? roads :
+                          layer == Layer::Pavement ? pavement :
                           layer == Layer::Markings ? markings : faces;
       for (auto batch : mesh.batches) {
         batch.first += first;
@@ -1029,7 +1039,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     std::fprintf(stderr, "\n");
   }
   const GLint original_first = GLint(buf.size() / 3);
-  const bool draw_scenery = haze || !pavement.empty() || !markings.empty() || !faces.empty();
+  const bool draw_scenery = haze || !ground.empty() || !roads.empty() || !pavement.empty() || !markings.empty() || !faces.empty();
   if (draw_scenery) buf.insert(buf.end(), occluders.begin(), occluders.end());
 
   // Keep the palette quad in the same VBO for the subsequent haze pass.
@@ -1124,6 +1134,8 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     // These are coplanar decals. Test both against the captured scene,
     // but do not let equal-depth fragments hide later paint.
     gl.DepthMask(0);
+    draw(ground);
+    draw(roads);
     draw(pavement);
     draw(markings);
     gl.DepthMask(1);

@@ -66,12 +66,15 @@ while the script still selects objects ahead.
 
 At startup the new renderer reads all three maps after any `--world`
 edits. The reference disk has 512 entries across 95 types. After
-deduplication, 414 placements use the independent renderer.
+deduplication, 496 placements use the independent renderer.
 
 | Placements | Types | Geometry |
 |---:|---|---|
 | 356 | 45–48, 73–74, 86–87, 91–92 | Buildings and towers |
-| 39 | 27–31, 43, 50, 52–69, 77–81 | Airfield pavement and paint |
+| 40 | 27–31, 43–44, 50, 52–69, 77–81 | Airfield pavement and paint |
+| 48 | 20–21, 23–26, 82–85 | Ground patches |
+| 26 | 89–90, 93–116 | Road lines and surfaces |
+| 7 | 49, 51, 71–72, 75–76, 117 | Other structures, lines and ramp |
 | 6 | 42, 70, 88 | Hills |
 | 2 | 32, 33 | Suspension bridge halves |
 | 8 | 34–38 | Four suspension sections, two truss sections and two approaches |

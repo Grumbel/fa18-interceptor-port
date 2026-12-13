@@ -162,7 +162,7 @@ struct Capture {
     p.kind = kind;
     p.op = op;
     p.unit = unit;
-    if (stage == Stage::Body && m->cpu.a[6] == stage_fp) p.object_type = w(0x5acac);
+    if (stage != Stage::None && m->cpu.a[6] == stage_fp) p.object_type = w(0x5acac);
     p.first = uint32_t(verts.size());
     p.count = uint16_t(count);
     prims.push_back(p);

@@ -47,7 +47,7 @@ on the reference disk.
   (N or F), tile row and column, vertex count and integer X/Z pairs in
   world units. The final line is `end`. The backend triangulates these in
   world space and selects the detailed near grid in the overlapping area.
-* `fa18-scenery 1` stores 51 static mesh types and 414 map placements
+* `fa18-scenery 1` stores 95 static mesh types and 496 map placements
   on the reference disk. The exporter uses the existing offline model
   decoder, which executes translated polygon handlers during export.
   It resolves pavement and paint colours and triangulates the nearest
@@ -65,7 +65,7 @@ on the reference disk.
   backend and SDL. Game-dependent map selection and model loading live in
   [scenery.cpp](../src/render/scenery.cpp), outside that target. The
   viewer uses a fixed daytime palette, forward cockpit projection and
-  land backdrop. Open-ocean selection, other view modes, roads, moving objects, effects,
+  land backdrop. Open-ocean selection, other view modes, full road widths, moving objects, effects,
   cockpit and HUD are still missing. No fallback image is used.
 
 Run `tests/check_flight_view.sh ORIGINAL.adf [build-directory]` to compare
@@ -105,9 +105,8 @@ placements are an example of geometry with neither dependency.
 ## Measured coverage
 
 On the reference disk, `--world-dump` gives 512 raw entries of 95 types.
-The renderer selects 429 entries of 51 types. Exact deduplication leaves
-415, then matching the offset type 33 span leaves 414 placements. Of these,
-356 are buildings and towers. The remaining 83 raw entries cover 44 types.
+All 95 types have independent geometry. Removing exact duplicates
+and the rounded far origins of types 33 and 117 leaves 496 placements.
 These are counts of records, with no weighting for screen area, frame time,
 or visibility. A single moving aircraft can dominate a view.
 
@@ -139,8 +138,12 @@ replacement step saves no original scene traversal.
 
 ## Roads, bridges and visibility
 
-There is no general road layer in the renderer. Airfield pavement and
-markings have explicit layers. Types 32 and 33 use independently placed
+Ground patches and roads draw before airfield pavement and markings.
+Distant models use map units directly. Their six-byte headers have no
+scale field. The disk supplies road lines but many associated quads
+have coincident vertices. These roads remain single-pixel lines until
+the surface widths can be recovered.
+ Types 32 and 33 use independently placed
 suspension spans. Types 34–38 form eight sections on either side of a
 type 70 hill. The near and far A maps agree exactly on all eight origins.
 Their nearest models provide pen-12 deck quads, with two quads for the

@@ -29,23 +29,20 @@ bool GlScene::load_scenery(const std::string& path, const std::vector<uint8_t>& 
           const int t = obj.type;
           const bool building = (t >= 45 && t <= 48) || t == 73 || t == 74 ||
                                 t == 86 || t == 87 || t == 91 || t == 92;
-          const bool bridge = t == 32 || t == 33;
-          const bool other_span = t >= 34 && t <= 41;
-          const bool hill = t == 42 || t == 70 || t == 88;
-          if (!bridge && !other_span && !hill && !(building && include_buildings) &&
-              layer_for(t) == Layer::Structure)
-            continue;
+          const bool bridge = t == 32 || t == 33 || t == 117;
+          if (t < 20 || t > 117 || t == 22 || (building && !include_buildings)) continue;
           int32_t x, z;
           world::object_units(world::MapId(i), cell, obj, x, z);
           if (bridge) {
             if (i == world::Near) {
               near_spans.emplace_back(t, x, z);
             } else {
-              // Type 33's far origin differs by 64 map units. Keep
+              // The far ramp (117) is rounded to a coarser grid. Keep
               // unrelated placements of the same type in edited maps.
+              const int tolerance = t == 117 ? 256 : 64;
               bool duplicate = false;
               for (auto [type, nx, nz] : near_spans)
-                if (type == t && std::abs(nx - x) <= 64 && std::abs(nz - z) <= 64)
+                if (type == t && std::abs(nx - x) <= tolerance && std::abs(nz - z) <= tolerance)
                   duplicate = true;
               if (duplicate) continue;
             }

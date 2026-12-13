@@ -11,12 +11,14 @@
 
 namespace render {
 
-enum class Layer { Pavement, Markings, Structure };
+enum class Layer { Ground, Road, Pavement, Markings, Structure };
 
 inline Layer layer_for(int type) {
+  if ((type >= 20 && type <= 26) || (type >= 82 && type <= 85)) return Layer::Ground;
+  if (type == 89 || type == 90 || (type >= 93 && type <= 116)) return Layer::Road;
   switch (type) {
     case 30: case 56: case 57: case 79: return Layer::Pavement;
-    case 27: case 28: case 29: case 31: case 43: case 50:
+    case 27: case 28: case 29: case 31: case 43: case 44: case 50:
     case 52: case 53: case 54: case 55: case 58: case 59:
     case 60: case 61: case 62: case 63: case 64: case 65:
     case 66: case 67: case 68: case 69: case 77: case 78:

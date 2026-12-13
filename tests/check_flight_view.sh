@@ -11,8 +11,17 @@ trap 'rm -rf "$tmp"' EXIT
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 "$build/fa18" --terrain-dump "$tmp/water" "$adf"
 "$build/fa18" --scenery-dump "$tmp/map" "$adf"
-test "$(grep -c '^mesh ' "$tmp/map")" = 51
-test "$(grep -c '^place ' "$tmp/map")" = 414
+test "$(grep -c '^mesh ' "$tmp/map")" = 95
+test "$(grep -c '^place ' "$tmp/map")" = 496
+# The distant road header ends before X. Its first vertex must not
+# affect scale, and coincident scratch vertices contribute no geometry.
+grep -A3 '^mesh 93 ' "$tmp/map" >"$tmp/road"
+diff -u "$tmp/road" - <<'EOF'
+mesh 93 1
+L 7 2
+2097152 0 2097152
+-2097152 0 -1572864
+EOF
 for name in baseline recording; do
   args=()
   if [[ $name == recording ]]; then args=(--flight-log "$tmp/flight"); fi
