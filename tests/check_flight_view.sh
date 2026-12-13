@@ -11,8 +11,8 @@ trap 'rm -rf "$tmp"' EXIT
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 "$build/fa18" --terrain-dump "$tmp/water" "$adf"
 "$build/fa18" --scenery-dump "$tmp/map" "$adf"
-test "$(grep -c '^mesh ' "$tmp/map")" = 43
-test "$(grep -c '^place ' "$tmp/map")" = 403
+test "$(grep -c '^mesh ' "$tmp/map")" = 46
+test "$(grep -c '^place ' "$tmp/map")" = 406
 for name in baseline recording; do
   args=()
   if [[ $name == recording ]]; then args=(--flight-log "$tmp/flight"); fi
@@ -39,6 +39,18 @@ for pair in flight:4000:airfield:map flight:4000:runway:no-buildings \
   IFS=: read -r log time name map <<<"$pair"
   "$build/fa18-view" "$tmp/water" "$tmp/$log" "$time" "$tmp/$name.ppm" "$tmp/$map" 2>"$tmp/$name.log"
   grep -Eq 'placements=[1-9][0-9]* water_triangles=1393 captured=0 replaced=0 retained=0' "$tmp/$name.log"
+done
+# Approach both joins of the three-section low bridge from the south.
+# Camera and geometry are in world units, map origins in units of 256.
+for joint in 41 39; do
+  if [[ $joint == 41 ]]; then x=1033052; z=1086406; else x=1038834; z=1084424; fi
+  printf 'fa18-flight 1\n1 %d 80000 %d 0 0 0 17\n3 %d 80000 %d 0 0 0 17\n' \
+    "$((x*256))" "$(((z-1400)*256))" "$((x*256))" "$(((z-1000)*256))" >"$tmp/crossing"
+  for time in 1 2 3; do
+    "$build/fa18-view" "$tmp/water" "$tmp/crossing" "$time" "$tmp/$joint-$time.ppm" \
+      "$tmp/map" 2>"$tmp/$joint-$time.log"
+    grep -q 'captured=0 replaced=0 retained=0' "$tmp/$joint-$time.log"
+  done
 done
 printf 'fa18-scenery 1\nplace 32 0 0\nend\n' >"$tmp/invalid"
 if "$build/fa18-view" "$tmp/water" "$tmp/flight" 4000 "$tmp/bad.ppm" "$tmp/invalid" 2>"$tmp/error"; then
@@ -70,5 +82,14 @@ assert view('runway').count(bytes.fromhex('777777')) > 1000
 for full, reduced in [('airfield', 'runway'), ('bridge', 'shore')]:
     a, b = view(full), view(reduced)
     assert sum(x != y for x, y in zip(a, b)) > 1000, full
+# A continuous pen-3 deck crosses every column near the join, and
+# grows in apparent width through the interpolated middle sample.
+for joint in (41, 39):
+    widths = []
+    for time in (1, 2, 3):
+        rgb = view(f'{joint}-{time}')
+        widths.append(min(sum(rgb[k:k+3] == b'\x11'*3 for k in range(3*x, len(rgb), 3840))
+                          for x in range(500, 781)))
+    assert 5 < widths[0] < widths[1] < widths[2], (joint, widths)
 print('PASS')
 PY

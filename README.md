@@ -19,14 +19,14 @@ training, qualification, missions and the flight log (saved to disk).
 The standalone [fa18-view](docs/renderer_audit.md#standalone-terrain-playback)
 renders recorded player poses with sky, shoreline and optional static
 scenery exported by `--scenery-dump`. Playback draws buildings, runways,
-hills and the suspension bridge without the game or its drawing code.
+hills and two bridges without the game or its drawing code.
 
 The interactive new renderer still runs the game’s scene code on a second
 machine. The [renderer audit](docs/renderer_audit.md) traces the remaining
 dependencies and measures how much captured geometry reaches OpenGL.
 
-`--renderer new` and `--vr` draw buildings, runways, hills and the
-two halves of the suspension bridge directly from the maps and models
+`--renderer new` and `--vr` draw buildings, runways, hills and two
+bridges directly from the maps and models
 on your disk. Try `--haze` for atmospheric perspective or
 `--original-scenery` to compare the game's object selection. Add
 placements with `--buildings examples/skyline.buildings` or

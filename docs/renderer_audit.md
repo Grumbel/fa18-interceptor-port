@@ -47,7 +47,7 @@ on the reference disk.
   (N or F), tile row and column, vertex count and integer X/Z pairs in
   world units. The final line is `end`. The backend triangulates these in
   world space and selects the detailed near grid in the overlapping area.
-* `fa18-scenery 1` stores 43 static mesh types and 403 map placements
+* `fa18-scenery 1` stores 46 static mesh types and 406 map placements
   on the reference disk. The exporter uses the existing offline model
   decoder, which executes translated polygon handlers during export.
   It resolves pavement and paint colours and triangulates the nearest
@@ -105,9 +105,9 @@ placements are an example of geometry with neither dependency.
 ## Measured coverage
 
 On the reference disk, `--world-dump` gives 512 raw entries of 95 types.
-The renderer selects 410 entries of 43 types. Exact deduplication leaves
-404, then matching the offset type 33 span leaves 403 placements. Of these,
-356 are buildings and towers. The remaining 102 raw entries cover 52 types.
+The renderer selects 413 entries of 46 types. Exact deduplication leaves
+407, then matching the offset type 33 span leaves 406 placements. Of these,
+356 are buildings and towers. The remaining 99 raw entries cover 49 types.
 These are counts of records, with no weighting for screen area, frame time,
 or visibility. A single moving aircraft can dominate a view.
 
@@ -120,14 +120,14 @@ precede the screenshot request. All counts precede GPU clipping.
 
 | Replay | Shot | Snapshot | Placements in range | Shadow primitives | Suppressed | Retained | Retained body tags (type × count) |
 |---|---:|---:|---:|---:|---:|---:|---|
-| free1 | 4000 | 3998 | 45 | 177 | 151 | 26 | none × 26 |
-| free1 | 4655 | 4653 | 47 | 226 | 161 | 65 | 44 × 34, none × 31 |
-| free1 | 5200 | 5199 | 50 | 167 | 139 | 28 | none × 28 |
-| free1 | 5715 | 5713 | 50 | 161 | 92 | 69 | 0 × 22, 14 × 28, none × 19 |
-| mission7_combat | 4000 | 3999 | 45 | 72 | 52 | 20 | none × 20 |
-| mission7_combat | 4655 | 4654 | 47 | 156 | 129 | 27 | none × 27 |
-| mission7_combat | 5200 | 5200 | 50 | 417 | 317 | 100 | 14 × 61, none × 39 |
-| mission7_combat | 5715 | 5715 | 45 | 202 | 140 | 62 | 44 × 34, none × 28 |
+| free1 | 4000 | 3998 | 48 | 177 | 151 | 26 | none × 26 |
+| free1 | 4655 | 4653 | 50 | 226 | 161 | 65 | 44 × 34, none × 31 |
+| free1 | 5200 | 5199 | 53 | 167 | 139 | 28 | none × 28 |
+| free1 | 5715 | 5713 | 53 | 161 | 92 | 69 | 0 × 22, 14 × 28, none × 19 |
+| mission7_combat | 4000 | 3999 | 48 | 72 | 52 | 20 | none × 20 |
+| mission7_combat | 4655 | 4654 | 50 | 156 | 129 | 27 | none × 27 |
+| mission7_combat | 5200 | 5200 | 53 | 417 | 317 | 100 | 14 × 61, none × 39 |
+| mission7_combat | 5715 | 5715 | 48 | 202 | 140 | 62 | 44 × 34, none × 28 |
 
 All eight submitted 1,393 water triangles separately. Every retained
 primitive in this sample had a positive unit scale. A tag of `none` means
@@ -141,18 +141,30 @@ replacement step saves no original scene traversal.
 
 There is no general road layer in the renderer. Airfield pavement and
 markings have explicit layers. Types 32 and 33 use independently placed
-suspension spans. The other spans still depend on game selection.
-The disk's nearest model dump gives 18 polygons and 132 lines per
-suspension half. Types 36 through 41 yield **zero polygons** and respectively
-15, 18, 12, 15, 27 and 72 lines. Drawing these lists as solid roads would
-lose the deck. Full detail cannot reconstruct missing geometry.
+suspension spans. Types 39–41 form a second bridge in the far A map.
+Types 34–38 still depend on game selection.
 
-In an elevated free1 probe (set player Y to 0x00100000 at frame 4000),
-snapshot 4010 retained 54 primitives of type 41 and snapshot 4018 retained
-21 of type 40. Both submitted 45 independent placements. These are
-different views. The counts establish dependence on game selection, not
-the cause of a particular flickering pixel. Haze changes contrast and
-cannot stabilize selection, primitive coverage or depth ordering.
+The nearest lists for 39–41 yield 15, 27 and 72 lines respectively and
+zero polygons in the mesh viewer. The original lists contain $8040 quads
+in pen 3. Each quad extrudes one longitudinal segment by the difference
+between pool vertices 0 and 1. The last two detail levels preserve the
+two edges separately, including the slope changes on types 39 and 41.
+[scenery.cpp](../src/render/scenery.cpp) checks for parallel edges with
+equal endpoint offsets, builds the five deck quads and keeps one copy of
+each near support. This still relies on the offline model decoder.
+
+The map origins are rounded. At the 41/40 join, corresponding edge ends
+differ by (41, −13) and (9, −2) in map X/Z units. At the 40/39 join the
+differences are (1, −3) and (3, −3). All four ends are at height 32.
+The renderer preserves those small overlaps. The standalone playback test
+approaches each join from the south and checks deck coverage across 281
+columns at three times, including an interpolated view.
+
+In the elevated free1 probe (set player Y to 0x00100000 at frame 4000,
+take shots at 4012 and 4020), the original selection submits 54 primitives
+of type 41 at snapshot 4010 and 21 of type 40 at 4018. With mapped scenery
+enabled neither tag survives, and both views submit 48 placements.
+Shadow traversal still occurs.
 
 For a failing moving view, record camera poses and identify the surface by
 map cell, type and position. Compare its presence, projected width, depth
