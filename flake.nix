@@ -81,6 +81,7 @@
           # know the store (src/render/vr.cpp loads them first).
           postFixup = ''
             patchelf --add-rpath ${lib.makeLibraryPath (with pkgs; [ libuuid libglvnd vulkan-loader ])} $out/bin/fa18
+            patchelf --add-rpath ${lib.makeLibraryPath [ pkgs.libglvnd ]} $out/bin/fa18-view
           '';
 
           meta = with lib; {

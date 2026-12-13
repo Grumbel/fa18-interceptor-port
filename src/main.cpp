@@ -4,6 +4,7 @@
 #include "font6x10.hpp"
 #include "native/game_state.hpp"
 #include "render/gl_scene.hpp"
+#include "render/flight.hpp"
 #include "render/shadow.hpp"
 #include "render/vr.hpp"
 #include "native/terrain.hpp"
@@ -2355,6 +2356,8 @@ void usage() {
           "  --script FILE    scripted input (see source)\n"
           "  --mesh-dump DIR  decode the object models, write one PPM per LOD to DIR\n"
           "  --world-dump FILE  write the world database (object maps, missions) as text\n"
+          "  --flight-log FILE  record player poses for standalone rendering\n"
+          "  --terrain-dump FILE  export water polygons for standalone rendering\n"
           "  --map-dump FILE  top-down map (water, objects) of the world as PPM\n"
           "  --det-timing     deterministic timing for replay comparisons\n"
           "  --vbl-time       use video-blank timing\n"
@@ -2454,7 +2457,7 @@ int main(int argc, char** argv) {
   bool interpret = false, vbl_time = false, det_timing = false;
   int ram_hash = 0, ram_dump_frame = 0;
   int state_dump_frame = 0;
-  std::string state_dump_path;
+  std::string state_dump_path, flight_path, terrain_path;
   std::string ram_dump_path, mesh_dump_dir, world_dump_path, world_path, buildings_path, map_dump_path;
   std::string native_mode = "on";
   bool grab_mouse = false;
@@ -2523,6 +2526,8 @@ int main(int argc, char** argv) {
     else if (a == "--original-buildings") original_buildings = true;
     else if (a == "--buildings" && i + 1 < argc) buildings_path = argv[++i];
     else if (a == "--world" && i + 1 < argc) world_path = argv[++i];
+    else if (a == "--flight-log" && i + 1 < argc) flight_path = argv[++i];
+    else if (a == "--terrain-dump" && i + 1 < argc) terrain_path = argv[++i];
     else if (a == "--map-dump" && i + 1 < argc) map_dump_path = argv[++i];
     else if (a == "--grab") grab_mouse = true;
     else if (a == "--no-grab") grab_mouse = false;
@@ -2684,6 +2689,30 @@ int main(int argc, char** argv) {
                                                   : amiga::Machine::NativeMode::On;
   if (!machine.boot(data_dir)) return 1;
   native::install_control_hooks(machine);
+  std::ofstream flight_log;
+  uint64_t last_sample = 0;
+  if (!flight_path.empty()) {
+    flight_log.open(flight_path);
+    if (!(flight_log << "fa18-flight 1\n")) {
+      fprintf(stderr, "cannot write %s\n", flight_path.c_str());
+      return 1;
+    }
+    // Top of game_frame, before the next simulation update. No display
+    // state, camera matrices or draw calls enter the recording.
+    machine.add_pc_hook(0x2112c, [&machine, &flight_log, &last_sample] {
+      const auto frame = machine.frame_count();
+      if (!machine.r8(0x5aa8d) || frame <= last_sample) return;
+      const auto state = gamestate::read([&machine](uint32_t a, int n) -> uint32_t {
+        return n == 1 ? machine.r8(a) : n == 2 ? machine.r16(a) : machine.r32(a);
+      });
+      if (state.player < 0) return;
+      const auto& player = state.scenario[size_t(state.player)];
+      if (!player.active) return;
+      render::write_sample(flight_log, {frame, player.pos.x, player.pos.y, player.pos.z,
+                                        player.pitch, player.heading, player.bank, player.seat});
+      last_sample = frame;
+    });
+  }
   if (state_dump_frame > 0) {
     machine.frame_hook = [&machine, state_dump_frame, state_dump_path](uint64_t f) {
       if (f != uint64_t(state_dump_frame)) return;
@@ -2728,6 +2757,16 @@ int main(int argc, char** argv) {
       return 1;
     }
     std::ofstream(world_dump_path) << world::to_text(w);
+    return 0;
+  }
+  if (!terrain_path.empty()) {
+    terrain::Terrain terrain;
+    std::ofstream out(terrain_path);
+    if (!terrain::decode([&](uint32_t at) { return machine.r8(at); }, terrain) ||
+        !render::write_terrain(out, terrain) || !out.flush()) {
+      fprintf(stderr, "cannot export terrain to %s\n", terrain_path.c_str());
+      return 1;
+    }
     return 0;
   }
   if (!map_dump_path.empty()) {
@@ -2832,6 +2871,13 @@ int main(int argc, char** argv) {
   machine.set_host(&host);
   if (!wav_path.empty()) host.open_wav(wav_path);
   int rc = machine.run();
+  if (flight_log.is_open()) {
+    flight_log.close();
+    if (!flight_log || !last_sample) {
+      fprintf(stderr, "failed to record flight samples to %s\n", flight_path.c_str());
+      rc = 1;
+    }
+  }
   host.vr.shutdown();  // while the OpenGL context exists
   host.close_wav();
   if (native_mode == "verify" || machine.verbose) machine.print_native_stats();

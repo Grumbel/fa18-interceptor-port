@@ -1,6 +1,6 @@
 # Can the flight renderer run from state alone?
 
-**No.** As of e95436e, every successful flight picture in the new renderer
+**Only the terrain preview can.** Every interactive flight picture in the new renderer
 requires a second machine to run the game's scene code. OpenGL owns the
 rasterization. The port owns only part of the scene construction. Neither
 a native C++ translation of a draw routine nor a corrected vertex recovered
@@ -12,6 +12,55 @@ head pose. It must produce a picture without executing game routines, reading
 a framebuffer, consuming a recorded display list or calling a running
 machine. The user's disk remains the source of data. The game can still run
 as the simulation and as a separate reference for tests.
+
+## Standalone terrain playback
+
+Build the desktop OpenGL targets and record one flight. Keep the terrain
+file local like the disk it came from. The first command reads the water
+tables after loading the disk. The second runs the simulation with the
+original renderer and records the player's pose at game-frame entry.
+
+```sh
+cmake -B build
+cmake --build build --target fa18 fa18-view
+./build/fa18 --terrain-dump /tmp/water.txt "$ADF"
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build/fa18 --fast --det-timing \
+  --script tests/scenarios/aero_all.txt --frames 4510 --flight-log /tmp/flight.txt "$ADF"
+SDL_VIDEODRIVER=offscreen FA18_SCENE_AUDIT=1 ./build/fa18-view \
+  /tmp/water.txt /tmp/flight.txt 4482.5 /tmp/shoreline.ppm
+```
+
+The last command takes just two data files and a time in emulated video
+frames. It writes a 1280×720 PPM. Frame 4000 shows the low, level view.
+At 4482.5 the aircraft is inverted above the shoreline. The audit reports
+the newer sample time, 1,393 water triangles and zero captured primitives
+on the reference disk.
+
+* `fa18-flight 1` rows contain frame, absolute X/Y/Z in world units,
+  pitch, heading, bank (28,800 units per turn) and seat code. The adapter
+  samples at $2112c before the simulation update, at most once per video
+  frame. It never needs a rasterizer hook. Use one continuous flight per
+  recording. There are no discontinuity markers for resets or teleports.
+* `fa18-terrain 1` stores full-detail water polygons. Each row has grid
+  (N or F), tile row and column, vertex count and integer X/Z pairs in
+  world units. The final line is `end`. The backend triangulates these in
+  world space and selects the detailed near grid in the overlapping area.
+* [flight.cpp](../src/render/flight.cpp) interpolates positions and takes
+  the shortest quaternion arc between attitudes. It rotates the seat
+  offset into world space before adding it to the player position. No
+  stored camera, view matrix or screen pixels enter the viewer. It rejects
+  times outside the recording and interpolation between different seats.
+* [fa18-view](../tools/flight_view.cpp) links the flight reader, shared GL
+  backend and SDL. Game-dependent map selection and model loading live in
+  [scenery.cpp](../src/render/scenery.cpp), outside that target. The
+  viewer uses a fixed daytime palette, forward cockpit projection and
+  land backdrop. Open-ocean selection, other view modes, objects, effects,
+  cockpit and HUD are still missing. No fallback image is used.
+
+Run `tests/check_flight_view.sh ORIGINAL.adf [build-directory]` to compare
+RAM histories with recording enabled and disabled, then check the horizon,
+shoreline and interpolation across the angle wrap. CTest's `flight_view`
+also exercises the format and camera math without an ADF or GL context.
 
 ## Dependency inventory
 
