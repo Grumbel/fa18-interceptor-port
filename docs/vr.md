@@ -17,9 +17,10 @@ OpenGL support: SteamVR, Monado, WiVRn.  The window's context must be GLX
 Linux only so far.
 
 Keyboard, joystick and gamepad work as before (the window needs the
-focus).  **Ctrl+R** takes the direction the head looks in as straight
-ahead; this also happens with the first picture.  The window shows the
-middle of the left eye's picture.
+focus). At startup the game uses the OpenXR runtime’s local origin and
+forward direction. **Ctrl+R** sets the seat to your current head position
+and takes your current heading as straight ahead. The window shows the
+middle of the left eye’s picture.
 
 ## What is drawn
 
@@ -44,7 +45,7 @@ middle of the left eye's picture.
   shown at 80% of that size.
 - **Stereo**: each eye sees the scene from its own position (the
   runtime's eye poses, so the headset's IPD), and moving the head moves
-  the eyes (relative to where the head was at the last recentring,
+  the eyes (relative to the seat,
   clamped to 0.5 m).  `--vr-mono` puts both eyes at the head's centre.
   Debug menu, Extras, "VR eye distance": the headset's own (the entry
   shows the distance it reports), mono, or a fixed 32 mm to 5 m; larger

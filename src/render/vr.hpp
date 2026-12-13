@@ -9,9 +9,8 @@
 // headset.  mirror() shows them in the window.
 //
 // The scene is seen from each eye's own place (Prim::unit gives the
-// distances): stereo depth, and the head's movements relative to where it
-// was when the view was centred.  The game's screen (cockpit, HUD) is a
-// picture at infinity (see docs/vr.md).
+// distances). Head motion is relative to the OpenXR LOCAL space until
+// manual recentring. See docs/vr.md for cockpit and HUD placement.
 //
 // Without OpenXR (not built in, or Options::simulate) the same path runs
 // with a fixed head and both eyes go to the window only; tests use that.

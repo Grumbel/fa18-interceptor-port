@@ -212,8 +212,8 @@ struct Vr::Impl {
   bool sim = true;
   int samples = 0;
   double seat_yaw = 0;
-  double origin[3] = {0, 0, 0};  // the head's centre when the view was centred
-  bool recentre_pending = true;
+  double origin[3] = {0, 0, 0};  // OpenXR LOCAL origin until manual recentring
+  bool recentre_pending = false;
   float eye_override = -1;  // set_eye_distance()
   float headset_ipd = 0;    // reported with the last picture
   std::string description;
@@ -620,8 +620,7 @@ Vr::Step Vr::begin_frame(HeadView& head) {
     for (int r = 0; r < 3; ++r) s.origin[r] = tracked ? (at[0][r] + at[1][r]) / 2 : 0.0;
     s.recentre_pending = false;
   }
-  // The eyes relative to the head's centre when the view was centred; a
-  // head that moves further than half a metre stays at that distance.
+  // Clamp head movement to half a metre from the seat.
   double pos[2][3];
   double mid[3];
   for (int r = 0; r < 3; ++r) mid[r] = tracked ? (at[0][r] + at[1][r]) / 2 - s.origin[r] : 0.0;
