@@ -135,3 +135,53 @@ script frames. The frame numbers describe this run only.
 This replay verifies the aircraft state producers. The drawing paths
 above come from the relocated model data and handler code. External
 view pixel comparisons and a live carrier sweep remain unverified.
+
+## What a general decoder can recover
+
+There are two levels of dispatch. The [type table](mesh_format.md)
+holds a 68000 function pointer alongside the model and list pointers.
+Inside a list, op words select shared handlers. Models supply operands,
+geometry and alternate sequences. Handler code defines operand lengths,
+conditions, cursor arithmetic and generated vertices. There is no
+universal frame count or duration field in these examples.
+
+### Static placement with a moving part
+
+Types 86 and 87 share draw entry $31c98, base $50d00 and near mesh
+$50f72. At $50e3a op $124 ($33664) skips the following $c000 end
+only for type 87. The continuation includes a distance gate ($01e0),
+a line and op $120 at $50e50. Its handler $33674 uses the same clock
+as the ship radar with a different stride, 18 bytes per phase.
+
+All 16 entries starting at $50e52 project three vertices and invoke
+$114. Phase 0 spans X from −212 to 212 at Z = 0. Phase 4 spans Z
+from −212 to 212 at X = 0. Phases 0 and 8 use identical indices but
+exchange front and back colours ($410c/$0003 versus $4103/$000c).
+Caching by mesh address alone loses the type gate. Caching by vertex
+positions alone loses the second half of the rotation.
+
+### Code selecting whole lists
+
+S3/S14 enter $36a26 before the polygon interpreter. The signed word
+at R+76 selects the list written to both $5ad2e and $5ad32.
+
+| R+76 | Negative | 0 | 1–2 | 3–4 | 5 or more |
+|---|---|---|---|---|---|
+| List address | $5184c | $51850 | $5183e | $51830 | $51810 |
+
+S12's $36ac6 also tests the low nibble of R+124 at zero and sets
+bit 0 there for positive R+76. These branches live outside the mesh.
+Running a draw entry against live RAM merely to discover a variant
+could change simulation state. Use the shadow copy for such calls.
+
+### Decoder boundary
+
+Parse the relocated tables, mesh headers, plane trees and list references.
+Keep list addresses and the original stream available for evaluation.
+Use the shared handlers to follow reachable instructions with the
+current type, record, clock, distance and facing tests. Scanning for
+op-shaped words also finds operands. A useful audit logs the entry,
+list address, A2 before and after each op, and emitted primitives.
+Compare these traces with original draws before caching any branches.
+A static placement can require evaluation even when its transform
+never changes.
