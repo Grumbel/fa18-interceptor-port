@@ -1,7 +1,6 @@
 #include "render/gl_scene.hpp"
 
 #include "native/terrain.hpp"
-#include "native/world.hpp"
 #include "native/mesh_viewer.hpp"
 #include "render/buildings.hpp"
 
@@ -12,8 +11,6 @@
 #include <cstring>
 #include <numbers>
 #include <map>
-#include <set>
-#include <tuple>
 
 namespace render {
 namespace {
@@ -340,20 +337,6 @@ struct Batch {
   GLenum mode = GL_TRIANGLES;
 };
 
-enum class Layer { Pavement, Markings, Structure };
-
-Layer layer_for(int type) {
-  switch (type) {
-    case 30: case 56: case 57: case 79: return Layer::Pavement;
-    case 27: case 28: case 29: case 31: case 43: case 50:
-    case 52: case 53: case 54: case 55: case 58: case 59:
-    case 60: case 61: case 62: case 63: case 64: case 65:
-    case 66: case 67: case 68: case 69: case 77: case 78:
-    case 80: case 81: return Layer::Markings;
-    default: return Layer::Structure;
-  }
-}
-
 struct StaticMesh {
   std::vector<V3> vertices;
   std::vector<Batch> batches;
@@ -525,66 +508,18 @@ struct GlScene::Impl {
 GlScene::GlScene() : p_(std::make_unique<Impl>()) {}
 GlScene::~GlScene() = default;
 
-bool GlScene::load_scenery(const std::string& path, const std::vector<uint8_t>& exe,
-                            const world::World* map, bool include_buildings, bool haze,
-                            std::string& err) {
-  std::vector<Placement> placements;
-  if (!path.empty() && !render::load_placements(path, placements, err)) return false;
-  std::array<bool, 128> mapped{};
-  if (map) {
-    // The near and far maps describe the same bridge sections, with
-    // slightly different rounded origins. Prefer the near placements.
-    std::set<std::tuple<int, int32_t, int32_t>> seen;
-    std::vector<std::tuple<int, int32_t, int32_t>> near_spans;
-    for (int i = 0; i < world::kMaps; ++i) {
-      for (const auto& cell : map->maps[i].cells) {
-        for (const auto& obj : cell.objects) {
-          const int t = obj.type;
-          const bool building = (t >= 45 && t <= 48) || t == 73 || t == 74 ||
-                                t == 86 || t == 87 || t == 91 || t == 92;
-          const bool bridge = t == 32 || t == 33;
-          const bool hill = t == 42 || t == 70 || t == 88;
-          if (!bridge && !hill && !(building && include_buildings) && layer_for(t) == Layer::Structure)
-            continue;
-          int32_t x, z;
-          world::object_units(world::MapId(i), cell, obj, x, z);
-          if (bridge) {
-            if (i == world::Near) {
-              near_spans.emplace_back(t, x, z);
-            } else {
-              // Type 33's far origin differs by 64 map units. Keep
-              // unrelated placements of the same type in edited maps.
-              bool duplicate = false;
-              for (auto [type, nx, nz] : near_spans)
-                if (type == t && std::abs(nx - x) <= 64 && std::abs(nz - z) <= 64)
-                  duplicate = true;
-              if (duplicate) continue;
-            }
-          }
-          if (!seen.emplace(t, x, z).second) continue;
-          Placement b{};
-          b.type = t;
-          b.x = x;
-          b.z = z;
-          placements.push_back(b);
-          mapped[size_t(t)] = true;
-        }
-      }
-    }
-    std::fprintf(stderr, "scenery: %zu mapped scenery objects, haze %s\n", seen.size(), haze ? "on" : "off");
-  }
+bool GlScene::set_scenery(std::vector<Placement> placements, const std::array<bool, 128>& mapped,
+                           const std::vector<mesh_viewer::Model>& models, bool haze, std::string& err) {
   std::map<int, StaticMesh> meshes;
-  std::vector<mesh_viewer::Model> models;
   for (const Placement& b : placements) {
     if (!b.type || meshes.contains(b.type)) continue;
-    if (models.empty() && !exe.empty()) models = mesh_viewer::load_models(exe);
     auto it = std::find_if(models.begin(), models.end(), [&](const auto& model) {
       return std::find(model.types.begin(), model.types.end(), b.type) != model.types.end();
     });
     if (it != models.end() && !it->distant && !it->lods.empty())
       meshes.emplace(b.type, static_mesh(it->lods.front(), layer_for(b.type)));
     if (!meshes.contains(b.type) || meshes.at(b.type).vertices.empty()) {
-      err = path + ": no supported static geometry for type " + std::to_string(b.type);
+      err = "no supported static geometry for type " + std::to_string(b.type);
       return false;
     }
   }

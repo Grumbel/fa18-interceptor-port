@@ -15,12 +15,15 @@
 #include <string>
 #include <vector>
 
+namespace mesh_viewer { struct Model; }
 namespace world { struct World; }
 namespace terrain { struct Terrain; }
 
 namespace render {
 
 using GetProc = void* (*)(const char*);
+
+struct Placement;
 
 struct Rect {
   int x = 0, y = 0, w = 0, h = 0;  // window pixels, origin top left
@@ -80,6 +83,8 @@ class GlScene {
   Stats last_stats() const;
 
  private:
+  bool set_scenery(std::vector<Placement> placements, const std::array<bool, 128>& mapped,
+                   const std::vector<mesh_viewer::Model>& models, bool haze, std::string& err);
   struct Impl;
   std::unique_ptr<Impl> p_;
 };
