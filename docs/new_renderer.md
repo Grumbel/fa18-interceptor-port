@@ -74,15 +74,19 @@ For a close view of both halves in free flight 1, use
     ./build/fa18 --renderer new --haze --buildings examples/bridge.buildings ORIGINAL.adf
 
 `--haze` fades distant surfaces toward the current sky colour with
-transmission exp(−distance in km / 2). At 2 km, 37% of the original
+transmission exp(−distance in km / 6). At 2 km, 72% of the original
 contrast remains. It also works with `--original-scenery` and requires
 24 depth bits. The cockpit and HUD are drawn afterwards.
 
 Independent scenery writes fogged RGB and sets stencil bit 4. After the
 palette resolve, the renderer replays captured geometry at equal depth,
 undoing the projection scales to measure distance. Each covered sample
-gets a single layer of haze and sets the same bit. A sea-level plane
-supplies distance for remaining land and water samples. Geometry without
+gets a single layer of haze and sets the same bit. The reflected sky
+hemisphere shares its horizon edge with the sky. Each downward ray
+intersects sea level at a distance given by eye height divided by the
+vertical component of the unit ray. This removes the uncovered strip
+beyond the old 100 km quad. A stationary 4×4 ordered dither reduces
+colour banding in the 8-bit output. Geometry without
 a known scale can inherit the haze of the surface behind it.
 
 Run `tests/check_mapped_scenery.sh ORIGINAL.adf` for the widescreen edge,

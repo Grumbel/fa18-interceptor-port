@@ -200,11 +200,30 @@ precision mediump float;
 uniform vec4 u_colour;
 varying vec3 v_km;
 uniform vec3 u_air;
+uniform float u_height_km;
+
+// Ordered rounding before the 8-bit colour write. Screen coordinates keep
+// the pattern stationary between presentations, including during a pause.
+float bayer2(vec2 p) {
+  vec2 b = mod(p, 2.0);
+  return 2.0 * abs(b.x - b.y) + b.y;
+}
 void main() {
-  float transmission = exp(-0.5 * length(v_km));
+  float distance_km = length(v_km);
+  if (u_height_km > 0.0) {
+    // v_km is a direction on the reflected sky mesh in this pass.
+    // The limit at grazing incidence is zero transmission.
+    distance_km *= u_height_km / max(abs(v_km.y), 0.0001);
+  }
+  float transmission = exp(-distance_km / 6.0);
   // Zero alpha requests a premultiplied fog layer over resolved colours.
   gl_FragColor = u_colour.a == 0.0 ? vec4(u_air, 1.0) * (1.0 - transmission)
                                   : vec4(mix(u_air, u_colour.rgb, transmission), 1.0);
+  if (transmission < 1.0) {
+    vec2 p = floor(gl_FragCoord.xy);
+    float threshold = (4.0 * bayer2(p) + bayer2(floor(p * 0.5)) + 0.5) / 16.0;
+    gl_FragColor.rgb += vec3((threshold - 0.5) / 255.0);
+  }
 }
 )";
 
@@ -381,7 +400,7 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer) {
 
 struct GlScene::Impl {
   GL gl{};
-  GLint u_near = -1, u_km = -1, u_air = -1;
+  GLint u_near = -1, u_km = -1, u_air = -1, u_height_km = -1;
   bool haze = false;
   const bool audit = std::getenv("FA18_SCENE_AUDIT") != nullptr;
   size_t submitted_placements = 0;
@@ -641,6 +660,7 @@ bool GlScene::init(GetProc proc, std::string& err) {
   if (!s.scene_prog || !s.image_prog) return false;
   s.u_m = s.gl.GetUniformLocation(s.scene_prog, "u_m");
   s.u_km = s.gl.GetUniformLocation(s.scene_prog, "u_km");
+  s.u_height_km = s.gl.GetUniformLocation(s.scene_prog, "u_height_km");
   s.u_air = s.gl.GetUniformLocation(s.scene_prog, "u_air");
   s.u_near = s.gl.GetUniformLocation(s.scene_prog, "u_near");
   s.u_off = s.gl.GetUniformLocation(s.scene_prog, "u_off");
@@ -987,11 +1007,6 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   const GLint quad_first = GLint(buf.size() / 3);
   const double full[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
   for (auto& q : full) push(-q[0], q[1], 1.0);
-  const GLint ground_first = GLint(buf.size() / 3);
-  if (haze) {
-    constexpr double extent = 100000 * kUnitsPerMetre;
-    for (auto& q : full) push(q[0] * extent, -f.camera.y - eye_world[1], q[1] * extent);
-  }
   constexpr float km = 1.f / (1000.f * kUnitsPerMetre);
 
   // ---- draw ----
@@ -1127,12 +1142,19 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     gl.DepthFunc(GL_LESS);
     gl.Disable(GL_DEPTH_TEST);
 
-    // Land and sea share a plane. Only uncovered samples receive its haze.
-    gl.UniformMatrix3fv(u_m, 1, 0, cam);
-    gl.Uniform3f(u_km, km, km, km);
-    gl.DrawArrays(GL_TRIANGLES, ground_first, 6);
-    gl.Uniform3f(u_km, 0, 0, 0);
+    // Reflect the sky hemisphere about its exact horizon. Intersect each
+    // eye ray with sea level in the shader, without a finite far edge.
     gl.Uniform1f(u_near, 0);
+    const float height = float(f.camera.y + eye_world[1]) * km;
+    if (height > 0) {
+      for (int r = 0; r < 3; ++r) cam[3 + r] = -cam[3 + r];
+      gl.UniformMatrix3fv(u_m, 1, 0, cam);
+      gl.Uniform3f(u_km, 1, 1, 1);
+      gl.Uniform1f(u_height_km, height);
+      gl.DrawArrays(GL_TRIANGLES, GLint(sky_first), 12);
+      gl.Uniform1f(u_height_km, 0);
+    }
+    gl.Uniform3f(u_km, 0, 0, 0);
     gl.Disable(GL_BLEND);
   }
   gl.Disable(GL_STENCIL_TEST);

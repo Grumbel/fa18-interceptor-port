@@ -44,6 +44,14 @@ for type in 32 70; do
   cmp "$tmp/placed.hash" "$tmp/extra$type.hash"
 done
 
+# Raise the eye to about 5,000 ft. A finite ground quad leaves a strip
+# of clear land at the horizon, most apparent from this height.
+awk '$1 < 4000' "$repo/tests/scenarios/free1.txt" >"$tmp/script"
+echo "4000 poke 5b494 00100000 l" >>"$tmp/script"
+echo "4020 shot $tmp/high4020.ppm" >>"$tmp/script"
+"$bin" --renderer new --fast --det-timing --frames 4021 --script "$tmp/script" \
+  --haze "$adf" >"$tmp/high.log" 2>&1 || { tail "$tmp/high.log"; exit 1; }
+
 # The default map has a type 74 behind the starting view. Turning only
 # the head cannot put its cell into the game's forward section script.
 export FA18_VR_SIM=-120,0,0,90,480,64
@@ -68,6 +76,15 @@ def image(name, frame):
         i = 3*(int(y*h)*w + int(x*w))
         return data[i:i+3]
     return pixel
+
+# At the left edge, the horizon crosses y=.42. Even the most distant
+# ground samples should converge to the sky. Nearer grass retains colour.
+high = image('high', 4020)
+sky = high(.12, .2)
+assert all(abs(high(.12, y/720)[2] - sky[2]) <= 2 for y in range(285, 340))
+assert 45 < high(.12, .75)[2] < 95
+stripe = [high(x/1280, .75)[2] for x in range(110, 118)]
+assert max(stripe) - min(stripe) == 1
 
 # Check the bridge cables and the hill face against the sky, so that
 # two missing models cannot satisfy the placement comparisons.
