@@ -91,6 +91,9 @@ the model's altitude cutoff. Elevated decks and the original visibility
 gates are still approximations. Re-export older scenery to separate
 these polygons from the aircraft.
 
+See [model animation](model_animation.md) for the original gear,
+afterburner and carrier radar selectors and a reproducible state trace.
+
 These are rigid models at their nearest decoded detail level. Animated
 parts and damage variants can differ from the original. Use
 `--original-scenery` to compare with the game's model selection.

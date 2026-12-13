@@ -153,6 +153,9 @@ Ops used by the models (args after the op word, v = pool offset):
 | $9c / $a0 | `$33b60` / `$33d22` | long [, word] | view-dependent box sides |
 | $118 / $124 | `$335f8` / `$33664` | – | skip by animation state / type 87 |
 
+See [model animation](model_animation.md) for the fighter gear and
+afterburner ops ($cc, $d0, $d4, $d8) and ship radar ($10c, $110, $114).
+
 ## Distant objects (`$32db4`)
 
 LOD list entries: `w < 0` → mesh pointer (long) and stream follow;
