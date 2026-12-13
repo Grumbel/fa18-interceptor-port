@@ -73,12 +73,14 @@ For a close view of both halves in free flight 1, use
 
     ./build/fa18 --renderer new --haze --buildings examples/bridge.buildings ORIGINAL.adf
 
-`--haze` fades distant surfaces toward the current sky colour with
-transmission exp(−distance in km / 6). At 2 km, 72% of the original
-contrast remains. It also works with `--original-scenery` and requires
-24 depth bits. The cockpit and HUD are drawn afterwards.
+`--haze` adds aerial perspective by blending scenery and ground toward
+a light blue (#84b4f0). The blend weight is 0.20 × (1 − exp(−distance
+in km / 8)), about 4% at 2 km and 14% at 10 km. Even at the horizon
+surfaces retain 80% of their original colour, keeping land and sea
+distinct. The sky, cockpit and HUD keep their original colours.
+The option also works with `--original-scenery` and requires 24 depth bits.
 
-Independent scenery writes fogged RGB and sets stencil bit 4. After the
+Independent scenery writes tinted RGB and sets stencil bit 4. After the
 palette resolve, the renderer replays captured geometry at equal depth,
 undoing the projection scales to measure distance. Each covered sample
 gets a single layer of haze and sets the same bit. The reflected sky

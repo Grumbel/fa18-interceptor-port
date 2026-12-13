@@ -196,7 +196,7 @@ precision mediump float;
 #endif
 uniform vec4 u_colour;
 varying vec3 v_km;
-uniform vec3 u_air;
+const vec3 air = vec3(132.0, 180.0, 240.0) / 255.0;
 uniform float u_height_km;
 
 // Ordered rounding before the 8-bit colour write. Screen coordinates keep
@@ -209,14 +209,15 @@ void main() {
   float distance_km = length(v_km);
   if (u_height_km > 0.0) {
     // v_km is a direction on the reflected sky mesh in this pass.
-    // The limit at grazing incidence is zero transmission.
     distance_km *= u_height_km / max(abs(v_km.y), 0.0001);
   }
-  float transmission = exp(-distance_km / 6.0);
-  // Zero alpha requests a premultiplied fog layer over resolved colours.
-  gl_FragColor = u_colour.a == 0.0 ? vec4(u_air, 1.0) * (1.0 - transmission)
-                                  : vec4(mix(u_air, u_colour.rgb, transmission), 1.0);
-  if (transmission < 1.0) {
+  // Aerial perspective keeps at least 80% of the surface contrast,
+  // even at grazing incidence. Both passes use the same blue tint.
+  float tint = 0.20 * (1.0 - exp(-distance_km / 8.0));
+  // Zero alpha requests a premultiplied layer over resolved colours.
+  gl_FragColor = u_colour.a == 0.0 ? vec4(air, 1.0) * tint
+                                  : vec4(mix(u_colour.rgb, air, tint), 1.0);
+  if (tint > 0.0) {
     vec2 p = floor(gl_FragCoord.xy);
     float threshold = (4.0 * bayer2(p) + bayer2(floor(p * 0.5)) + 0.5) / 16.0;
     gl_FragColor.rgb += vec3((threshold - 0.5) / 255.0);
@@ -383,7 +384,7 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer) {
 
 struct GlScene::Impl {
   GL gl{};
-  GLint u_near = -1, u_km = -1, u_air = -1, u_height_km = -1;
+  GLint u_near = -1, u_km = -1, u_height_km = -1;
   bool haze = false;
   const bool audit = std::getenv("FA18_SCENE_AUDIT") != nullptr;
   size_t submitted_placements = 0;
@@ -596,7 +597,6 @@ bool GlScene::init(GetProc proc, std::string& err) {
   s.u_m = s.gl.GetUniformLocation(s.scene_prog, "u_m");
   s.u_km = s.gl.GetUniformLocation(s.scene_prog, "u_km");
   s.u_height_km = s.gl.GetUniformLocation(s.scene_prog, "u_height_km");
-  s.u_air = s.gl.GetUniformLocation(s.scene_prog, "u_air");
   s.u_near = s.gl.GetUniformLocation(s.scene_prog, "u_near");
   s.u_off = s.gl.GetUniformLocation(s.scene_prog, "u_off");
   s.u_clip = s.gl.GetUniformLocation(s.scene_prog, "u_clip");
@@ -1007,16 +1007,13 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     gl.Enable(GL_STENCIL_TEST);
     gl.UniformMatrix3fv(s.u_m, 1, 0, cam);
     if (haze) {
-      // Write fogged RGB directly. Bit 4 protects these samples from
+      // Write tinted RGB directly. Bit 4 protects these samples from
       // the four-bit palette resolve, including at multisampled edges.
       gl.ColorMask(1, 1, 1, 1);
       gl.StencilMask(16);
       gl.StencilFunc(GL_ALWAYS, 16, 16);
       gl.StencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
       gl.Uniform3f(u_km, km, km, km);
-      const uint32_t sky = palette[(f.backdrop & ~2) | 1];
-      auto air = [&](int shift) { return float((sky >> shift) & 255) / 255.f; };
-      gl.Uniform3f(u_air, air(16), air(8), air(0));
     }
     auto draw = [&](const std::vector<Batch>& layer) {
       for (const Batch& face : layer) {
@@ -1059,7 +1056,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   }
   if (haze) {
     // Reuse the depth seed to tint captured primitives after their palette
-    // operations. Claim each sample once, skipping already fogged scenery.
+    // operations. Claim each sample once, skipping already tinted scenery.
     gl.Enable(GL_BLEND);
     gl.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     gl.StencilMask(16);

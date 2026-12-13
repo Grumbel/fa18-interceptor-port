@@ -2335,7 +2335,7 @@ void usage() {
           "  --protection     keep the original codewheel check\n"
           "  --grab           grab mouse at startup (F12 toggles)\n"
           "  --no-grab        do not grab mouse (default)\n"
-          "  --haze           distance haze on scenery and ground\n"
+          "  --haze           subtle blue tint on distant scenery and ground\n"
           "  --original-scenery  use game-selected scenery in the new renderer\n"
           "  --original-buildings  use game-selected buildings in the new renderer\n"
           "  --buildings FILE add scenery placements to the new renderer\n"

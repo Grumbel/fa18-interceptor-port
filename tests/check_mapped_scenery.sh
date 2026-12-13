@@ -77,13 +77,17 @@ def image(name, frame):
         return data[i:i+3]
     return pixel
 
-# At the left edge, the horizon crosses y=.42. Even the most distant
-# ground samples should converge to the sky. Nearer grass retains colour.
+# At 5,000 ft the horizon crosses y=.42. Even at grazing incidence,
+# grass keeps its green and picks up a limited blue tint right to the edge.
 high = image('high', 4020)
-sky = high(.12, .2)
-assert all(abs(high(.12, y/720)[2] - sky[2]) <= 2 for y in range(285, 340))
-assert 45 < high(.12, .75)[2] < 95
-stripe = [high(x/1280, .75)[2] for x in range(110, 118)]
+for y in range(305, 325):
+    r, g, b = high(.12, y/720)
+    assert 50 < b < 70 and g > b > r, (y, r, g, b)
+# Distant sea across the shoreline still has distinct blue water.
+assert 120 < high(.12, 340/720)[2] < 135
+assert 25 < high(.12, .75)[2] < 50
+# Adjacent dither samples on a smooth patch should differ by one step.
+stripe = [high(x/1280, 532/720)[2] for x in range(110, 118)]
 assert max(stripe) - min(stripe) == 1
 
 # Check the bridge cables and the hill face against the sky, so that
@@ -96,17 +100,20 @@ for name, pen in [('map32', bytes((136,0,0))), ('map70', bytes((0,51,0)))]:
 for i in range(4000, 4008):
     clear, haze, original, turned, mist = (image(n, i) for n in
         ('clear', 'haze', 'original', 'turned', 'mist'))
-    # Same grey pen. The more distant tower should fade further toward sky red.
+    # Neutral grey gets slightly bluer with distance, without darkening.
     assert clear(.94,.41) == clear(.147,.38) != clear(.1,.1)
-    assert clear(.94,.41)[0] > haze(.94,.41)[0] > haze(.147,.38)[0]
+    near, far = haze(.94,.41), haze(.147,.38)
+    assert clear(.94,.41)[2] <= near[2] < far[2] <= clear(.147,.38)[2] + 6
+    assert far[2] > far[0] >= clear(.147,.38)[0] - 1
     # Threshold paint is brighter than adjoining pavement.
     assert clear(.42,.52)[0] > clear(.5,.54)[0]
     # Ground contrast falls with distance on both sides of the pavement.
-    assert clear(.12,.54)[2] < haze(.12,.54)[2] < haze(.12,.46)[2]
+    assert abs(clear(.12,.54)[2] - haze(.12,.54)[2]) <= 1
+    assert haze(.12,.54)[2] < haze(.12,.46)[2]
     # The original tower extends above the horizon, outside the ground pass.
     captured, fogged = image('captured', i), image('fogged', i)
-    assert captured(.147,.38)[0] > fogged(.147,.38)[0] > captured(.1,.1)[0]
-    assert clear(.5,.54)[2] < haze(.5,.54)[2]
+    assert captured(.147,.38)[2] < fogged(.147,.38)[2] <= captured(.147,.38)[2] + 6
+    assert abs(clear(.5,.54)[2] - haze(.5,.54)[2]) <= 1
     for x,y in [(.5,.2), (.5,.9)]:
         assert clear(x,y) == haze(x,y)
     for x in (.255, .755):
