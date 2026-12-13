@@ -11,6 +11,8 @@
 #include <cstring>
 #include <numbers>
 #include <map>
+#include <set>
+#include <tuple>
 #include <iomanip>
 #include <limits>
 
@@ -354,6 +356,8 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer) {
   std::vector<V3> v;
   std::vector<std::pair<double, double>> flat;
   std::vector<int> tris;
+  using Vertices = std::vector<std::array<int32_t, 3>>;
+  std::set<std::tuple<mesh_viewer::Prim::Kind, uint8_t, Vertices>> seen;
   for (const auto& p : lod.prims) {
     // The disk builds asphalt by setting bit 3 on land (4 -> 12),
     // then toggles bit 1 for the paint (12 -> 14). Resolve those pens
@@ -365,6 +369,15 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer) {
       pen = 14;
     else if (p.mask != 15 || p.xr)
       continue;
+    // The offline walk follows both sides of visibility nodes. An
+    // identical opaque primitive cannot pass GL_LESS a second time.
+    // Pavement and paint have no depth writes, so keep their order intact.
+    if (layer == Layer::Structure) {
+      Vertices key;
+      key.reserve(p.v.size());
+      for (const auto& q : p.v) key.push_back({q.x, q.y, q.z});
+      if (!seen.emplace(p.kind, pen, std::move(key)).second) continue;
+    }
     v.clear();
     for (auto q : p.v) v.push_back({q.x * unit, q.y * unit, q.z * unit});
     const GLint first = GLint(result.vertices.size());
@@ -377,7 +390,12 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer) {
       result.vertices.insert(result.vertices.end(), v.begin(), v.end());
     }
     const GLsizei count = GLsizei(result.vertices.size()) - first;
-    if (count) result.batches.push_back({{pen, uint8_t(15 ^ pen)}, first, count, mode});
+    if (!count) continue;
+    if (!result.batches.empty() && result.batches.back().mode == mode &&
+        result.batches.back().op.set == pen)
+      result.batches.back().count += count;
+    else
+      result.batches.push_back({{pen, uint8_t(15 ^ pen)}, first, count, mode});
   }
   return result;
 }

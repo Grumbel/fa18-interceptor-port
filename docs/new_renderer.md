@@ -77,6 +77,13 @@ deduplication, 414 placements use the independent renderer.
 | 8 | 34–38 | Four suspension sections, two truss sections and two approaches |
 | 3 | 39–41 | Low bridge with sloping approaches |
 
+The offline decoder walks both sides of visibility tests. The renderer
+keeps the first copy of each identical opaque structure primitive,
+then combines consecutive draws with the same primitive mode and pen.
+The ten bridge models together take 50 batches for a single instance
+of each, down from 957. Coplanar pavement and paint retain every
+primitive in the original order.
+
 These counts describe map entries. They say little about how much of
 the picture the renderer owns. For example, the same small buildings
 repeat widely. The renderer uses the nearest

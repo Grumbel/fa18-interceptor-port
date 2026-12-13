@@ -78,6 +78,32 @@ python3 - "$tmp" <<'PY'
 import sys
 from pathlib import Path
 root = Path(sys.argv[1])
+# The offline decoder traverses both facing branches. Confirm that each
+# deck quad survives exactly once and the type 39 crest has both rows
+# of supports (16 piers plus four longitudinal lines).
+with (root / 'map').open() as source:
+    deck = {}
+    for line in source:
+        if not line.startswith('mesh '):
+            continue
+        _, model, batches = line.split()
+        t = int(model)
+        if not 32 <= t <= 41:
+            continue
+        assert int(batches) <= 7, (t, batches)
+        deck[t] = lines = 0
+        for _ in range(int(batches)):
+            kind, pen, count = next(source).split()
+            if kind == 'T' and int(pen) == (3 if t >= 39 else 12):
+                deck[t] += int(count)
+            if kind == 'L':
+                lines += int(count)
+            for _ in range(int(count)):
+                next(source)
+        if t == 39:
+            assert lines == 40
+    assert [deck[t] for t in range(32, 42)] == [12, 12, 6, 12, 6, 6, 6, 12, 6, 12], deck
+
 def view(time):
     header, size, maximum, rgb = (root / f'{time}.ppm').read_bytes().split(b'\n', 3)
     assert (header, size, maximum) == (b'P6', b'1280 720', b'255')
