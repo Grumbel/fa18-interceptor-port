@@ -62,8 +62,7 @@ struct Vec3 {
 };
 
 struct Camera {
-  // World position: sector * 2^22 + offset, world units; y is negative
-  // above the sea (the original's convention).
+  // World position: sector * 2^22 + offset, world units; y is positive above sea level.
   double x = 0, y = 0, z = 0;
   // World -> view rotation (orthonormal, row-major) and the row scales
   // ($5ad36/$5ad38/$5ad3a / 256) that hold the field of view.

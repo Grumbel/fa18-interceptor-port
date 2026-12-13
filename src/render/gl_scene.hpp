@@ -4,8 +4,7 @@
 // order, each a bitplane operation.  The stencil buffer holds the palette
 // index of every pixel (bit n = bitplane n; plane operations are stencil
 // REPLACE / INVERT under a write mask), and one pass per palette entry
-// turns the indices into colours at the end.  There is no depth buffer and
-// therefore no near or far plane.
+// turns the indices into colours at the end.  Optional buildings use a separate depth pass.
 #pragma once
 
 #include "render/display_list.hpp"
@@ -32,6 +31,8 @@ class GlScene {
   ~GlScene();
   // The context must be current and have a stencil buffer of 8 bits.
   bool init(GetProc proc, std::string& err);
+  bool load_buildings(const std::string& path, std::string& err);
+  bool has_buildings() const;
   void set_terrain(const terrain::Terrain& t);
 
   // Where a picture with the original's 4:3 shape goes in a window, and the

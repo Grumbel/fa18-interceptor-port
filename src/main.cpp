@@ -1604,7 +1604,7 @@ public:
       SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
       SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, es ? 0 : 1);
       SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-      SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+      SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, gls.has_buildings() ? 24 : 0);
       SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
       SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples > 1 ? 1 : 0);
       SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples > 1 ? samples : 0);
@@ -2334,6 +2334,7 @@ void usage() {
           "  --protection     keep the original codewheel check\n"
           "  --grab           grab mouse at startup (F12 toggles)\n"
           "  --no-grab        do not grab mouse (default)\n"
+          "  --buildings FILE add visual buildings to the new renderer\n"
           "  --world FILE     remaster: use an edited world file\n"
           "\n"
           "Diagnostics and scripted replays:\n"
@@ -2450,7 +2451,7 @@ int main(int argc, char** argv) {
   int ram_hash = 0, ram_dump_frame = 0;
   int state_dump_frame = 0;
   std::string state_dump_path;
-  std::string ram_dump_path, mesh_dump_dir, world_dump_path, world_path, map_dump_path;
+  std::string ram_dump_path, mesh_dump_dir, world_dump_path, world_path, buildings_path, map_dump_path;
   std::string native_mode = "on";
   bool grab_mouse = false;
   for (int i = 1; i < argc; ++i) {
@@ -2513,6 +2514,7 @@ int main(int argc, char** argv) {
     else if (a == "--script" && i + 1 < argc) script_path = argv[++i];
     else if (a == "--mesh-dump" && i + 1 < argc) mesh_dump_dir = argv[++i];
     else if (a == "--world-dump" && i + 1 < argc) world_dump_path = argv[++i];
+    else if (a == "--buildings" && i + 1 < argc) buildings_path = argv[++i];
     else if (a == "--world" && i + 1 < argc) world_path = argv[++i];
     else if (a == "--map-dump" && i + 1 < argc) map_dump_path = argv[++i];
     else if (a == "--grab") grab_mouse = true;
@@ -2751,6 +2753,17 @@ int main(int argc, char** argv) {
 #if defined(__EMSCRIPTEN__)
   g_host_for_js = &host;
 #endif
+  if (!buildings_path.empty()) {
+    if (!renderer_new) {
+      fprintf(stderr, "--buildings requires --renderer new or --vr\n");
+      return 1;
+    }
+    std::string err;
+    if (!host.gls.load_buildings(buildings_path, err)) {
+      fprintf(stderr, "%s\n", err.c_str());
+      return 1;
+    }
+  }
   host.machine = &machine;
   host.screenshot_frame = shot_frame;
   host.screenshot_path = shot_path;

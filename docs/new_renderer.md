@@ -122,3 +122,53 @@ Environment switches: `FA18_NO_INTERPOLATION`, `FA18_SHADOW_ALPHA=x`
   (each primitive carries its unit, `Prim::unit`); the HUD's symbols are
   at infinity, the rest of the cockpit a flat picture 0.7 m ahead
   (`Frame::overlay_hud`); a 3D cockpit is open.
+
+## Adding buildings
+
+    ./build/fa18 --renderer new --buildings examples/airfield.buildings ORIGINAL.adf
+    ./build/fa18 --vr --buildings examples/airfield.buildings ORIGINAL.adf
+
+The example adds two hangars and a stepped tower to the right of the
+starting runway in free flight 1. Each line describes one rectangular
+building at sea level. Blank lines and comments starting with # are fine.
+
+    X Z  width length height  yaw  end side roof
+
+- X and Z locate the footprint centre in [world file](world_format.md)
+  units, 256 internal units each, in [0, 2097152). For cell (cx, cz)
+  and local offsets (u, v), use X = 16384 cx + u and Z = 16384 cz + v.
+- Dimensions are metres, positive and at most 10000. At zero yaw,
+  width runs along X and length along Z. Positive yaw rotates +X
+  toward +Z in degrees (-360 to 360).
+- The last three integers select live palette entries 0 through 15
+  for the two ends facing ±Z before rotation, the sides and the roof.
+  Avoid coincident surfaces, where equal depths tie.
+- Buildings are visual only. They consume no object slots and have no
+  collision or mission logic. They can coexist with an edited --world.
+  The renderer skips centres beyond 20 km horizontally.
+
+### Combining painter order and depth
+
+The original stencil pass runs unchanged. Before resolving the palette,
+a depth-only pass replays captured polygon triangles with known units.
+Multiplying each eye-relative vertex by Prim::unit puts all objects on
+one scale without changing x/w or y/w. The window projection includes
+camera.scale[2] in w. The eye projection already cancels this factor.
+Both use clip z = w - 2 near, with near corresponding to 0.5 m and
+no far plane. This option requires 24 depth bits.
+
+The new geometry starts in world coordinates. Subtract the camera and
+rotated eye offset before converting to float, then apply the same
+world-to-view matrix as water. Each passing fragment writes depth and
+replaces all four stencil bits. The normal palette and cockpit passes
+follow. This preserves drawing tricks between original primitives.
+
+The depth reconstruction is approximate. It treats even partial plane
+operations on captured polygons as opaque and excludes strokes, points,
+discs and polygons without scale. A distant building can therefore
+cover fine detail such as parts of the original control tower cab.
+The original object selection, BSP traversal and LOD still run on the
+shadow machine. See [mesh format](mesh_format.md) for the model streams.
+
+Run tests/check_buildings.sh ORIGINAL.adf to check file order, RAM hashes
+and visibility of the original tower shaft against near and far walls.

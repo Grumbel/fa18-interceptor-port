@@ -1,6 +1,7 @@
 #include "render/gl_scene.hpp"
 
 #include "native/terrain.hpp"
+#include "render/buildings.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -33,6 +34,8 @@ enum : GLenum {
   GL_ALWAYS = 0x0207,
   GL_BLEND = 0x0BE2,
   GL_CULL_FACE = 0x0B44,
+  GL_DEPTH_BITS = 0x0D56,
+  GL_DEPTH_BUFFER_BIT = 0x0100,
   GL_DEPTH_TEST = 0x0B71,
   GL_STENCIL_TEST = 0x0B90,
   GL_SCISSOR_TEST = 0x0C11,
@@ -80,6 +83,7 @@ struct GL {
   void (FA18_GLAPI* ClearStencil)(GLint);
   void (FA18_GLAPI* Clear)(GLbitfield);
   void (FA18_GLAPI* ColorMask)(GLboolean, GLboolean, GLboolean, GLboolean);
+  void (FA18_GLAPI* Uniform1f)(GLint, GLfloat);
   void (FA18_GLAPI* DepthMask)(GLboolean);
   void (FA18_GLAPI* StencilFunc)(GLenum, GLint, GLuint);
   void (FA18_GLAPI* StencilOp)(GLenum, GLenum, GLenum);
@@ -132,7 +136,7 @@ bool load_gl(GetProc p, GL& gl, std::string& err) {
   std::string m;
 #define L(n) load(p, gl.n, "gl" #n, m)
   L(Viewport); L(Scissor); L(Enable); L(Disable); L(ClearColor); L(ClearStencil); L(Clear);
-  L(ColorMask); L(DepthMask); L(StencilFunc); L(StencilOp); L(StencilMask); L(BlendFunc);
+  L(ColorMask); L(DepthMask); L(Uniform1f); L(StencilFunc); L(StencilOp); L(StencilMask); L(BlendFunc);
   L(CreateShader); L(ShaderSource); L(CompileShader); L(GetShaderiv); L(GetShaderInfoLog);
   L(CreateProgram); L(AttachShader); L(BindAttribLocation); L(LinkProgram); L(GetProgramiv);
   L(UseProgram); L(GetUniformLocation); L(Uniform1i); L(Uniform3f); L(Uniform4f);
@@ -163,10 +167,12 @@ precision highp float;
 attribute vec3 a_pos;
 uniform mat3 u_m;
 uniform vec3 u_off;
+uniform float u_near;
 uniform mat3 u_clip;
 void main() {
   vec3 c = u_clip * (u_m * (a_pos + u_off));
-  gl_Position = vec4(c.xy, 0.0, c.z);
+  // Infinite far projection only for the metric depth pass.
+  gl_Position = vec4(c.xy, u_near > 0.0 ? c.z - 2.0 * u_near : 0.0, c.z);
 }
 )";
 
@@ -274,6 +280,11 @@ struct Batch {
 
 struct GlScene::Impl {
   GL gl{};
+  GLint u_near = -1;
+  std::vector<Building> buildings;
+  std::vector<float> occluders;
+  std::vector<Batch> faces;
+  void append_buildings(double x, double y, double z);
   GLuint scene_prog = 0, image_prog = 0, vbo = 0;
   GLint u_m = -1, u_off = -1, u_clip = -1, u_colour = -1, u_image = -1, u_tex = -1, u_image_clip = -1;
   struct Tex {
@@ -300,6 +311,7 @@ struct GlScene::Impl {
     // of this frame (clip -1..1) would make: sets the stroke of the lines.
     double vw = 0, vh = 0;
     float clip[9] = {};                // view space -> clip (x, y, w), column-major
+    float depth_scale = 1;  // clip w per world unit straight ahead
     // A headset's eye: where it is from the camera, in world units along
     // the axes of the frame's view space (unscaled), and the scales from the
     // frame's view space to those axes (x widen / s0, y heighten / s1, z / s2).
@@ -389,6 +401,38 @@ struct GlScene::Impl {
 GlScene::GlScene() : p_(std::make_unique<Impl>()) {}
 GlScene::~GlScene() = default;
 
+bool GlScene::load_buildings(const std::string& path, std::string& err) {
+  return render::load_buildings(path, p_->buildings, err);
+}
+
+bool GlScene::has_buildings() const { return !p_->buildings.empty(); }
+
+void GlScene::Impl::append_buildings(double x, double y, double z) {
+  faces.clear();
+  for (const Building& b : buildings) {
+    // Subtract in double precision before converting to GPU coordinates.
+    const double dx = b.x * 256 - x, dz = b.z * 256 - z;
+    if (std::hypot(dx, dz) > 20000 * kUnitsPerMetre) continue;
+    const double c = std::cos(b.yaw), sn = std::sin(b.yaw);
+    V3 corners[8];
+    for (int i = 0; i < 8; ++i) {
+      const double u = (i & 1 ? .5 : -.5) * b.width * kUnitsPerMetre;
+      const double v = (i & 2 ? .5 : -.5) * b.length * kUnitsPerMetre;
+      corners[i] = {dx + c*u - sn*v, (i & 4 ? b.height * kUnitsPerMetre : 0) - y,
+                    dz + sn*u + c*v};
+    }
+    auto face = [&](int pen, int a, int j, int k, int l) {
+      faces.push_back({{uint8_t(pen), uint8_t(15 ^ pen)}, GLint(buf.size()/3), 6});
+      for (int i : {a, j, k, a, k, l}) push(corners[i].x, corners[i].y, corners[i].z);
+    };
+    face(b.wall, 0, 1, 5, 4);
+    face(b.wall, 2, 3, 7, 6);
+    face(b.side, 0, 2, 6, 4);
+    face(b.side, 1, 3, 7, 5);
+    face(b.roof, 4, 5, 7, 6);
+  }
+}
+
 bool GlScene::init(GetProc proc, std::string& err) {
   Impl& s = *p_;
   if (!load_gl(proc, s.gl, err)) return false;
@@ -398,10 +442,16 @@ bool GlScene::init(GetProc proc, std::string& err) {
     err = "the OpenGL window has no stencil buffer";
     return false;
   }
+  s.gl.GetIntegerv(GL_DEPTH_BITS, &bits);
+  if (has_buildings() && bits < 24) {
+    err = "--buildings requires a 24-bit depth buffer";
+    return false;
+  }
   s.scene_prog = s.link(kSceneVertex, kSceneFragment, false, err);
   s.image_prog = s.scene_prog ? s.link(kImageVertex, kImageFragment, true, err) : 0;
   if (!s.scene_prog || !s.image_prog) return false;
   s.u_m = s.gl.GetUniformLocation(s.scene_prog, "u_m");
+  s.u_near = s.gl.GetUniformLocation(s.scene_prog, "u_near");
   s.u_off = s.gl.GetUniformLocation(s.scene_prog, "u_off");
   s.u_clip = s.gl.GetUniformLocation(s.scene_prog, "u_clip");
   s.u_colour = s.gl.GetUniformLocation(s.scene_prog, "u_colour");
@@ -496,6 +546,7 @@ void GlScene::draw_scene(const Frame& f, const uint32_t* palette, const Rect& ar
   const float half = float(1.0 / (320.0 * std::max(1.0, double(f.widen))));
   const float clip[9] = {-1, 0, 0, 0, 0.9f, 0, -half, 0.105f, 1};
   std::copy(clip, clip + 9, t.clip);
+  t.depth_scale = f.camera.scale[2];
   s.scene(f, palette, t);
 }
 
@@ -547,6 +598,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   s.stats = {};
   s.buf.clear();
   s.batches.clear();
+  occluders.clear();
   const double widen = std::max(1e-3, double(f.widen)), heighten = std::max(1e-3, double(f.heighten));
   // one low-res pixel / row in the clip units of the original's projection
   // (the view is 320 * widen x 200 * heighten)
@@ -629,6 +681,10 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
         tris.clear();
         ear_clip(flat, tris);
         for (int i : tris) s.push(v[size_t(i)].x, v[size_t(i)].y, v[size_t(i)].z);
+        // Preserve the painter pass verbatim. Only actual triangles have
+        // meaningful depth, unlike the screen-space strokes added below.
+        if (!buildings.empty() && p.unit > 0)
+          for (size_t i = start; i < s.buf.size(); ++i) occluders.push_back(s.buf[i] * p.unit);
         s.stats.triangles += int(tris.size() / 3);
         // The original's fill never loses a polygon: one or two pixels
         // wide or high it becomes a line or a dot ($44dfe).
@@ -690,7 +746,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     s.batch(p.op, start);
     ++s.stats.prims;
   }
-  const size_t prim_floats = s.buf.size();
+
 
   // ---- ground: water polygons at sea level, relative to the camera ----
   const size_t water_first = s.buf.size() / 3;
@@ -713,7 +769,9 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     s.push(h[i][0], 0, h[i][1]);
     s.push(h[i + 1][0], 0, h[i + 1][1]);
   }
-  (void)prim_floats;
+  append_buildings(f.camera.x + eye_world[0], f.camera.y + eye_world[1], f.camera.z + eye_world[2]);
+  const GLint original_first = GLint(buf.size() / 3);
+  if (!faces.empty()) buf.insert(buf.end(), occluders.begin(), occluders.end());
 
   // ---- draw ----
   gl.Viewport(target.x, target.y, target.w, target.h);
@@ -766,6 +824,24 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   gl.UniformMatrix3fv(s.u_m, 1, 0, ident);
   for (const Batch& b : s.batches) s.apply(b);
   s.stats.batches = int(s.batches.size());
+
+  if (!faces.empty()) {
+    // GL_LESS (default). First seed depth without touching any palette
+    // bits, then let the nearest new face replace all four bits.
+    gl.DepthMask(1);
+    gl.Clear(GL_DEPTH_BUFFER_BIT);
+    gl.Enable(GL_DEPTH_TEST);
+    gl.Disable(GL_STENCIL_TEST);
+    gl.Uniform1f(u_near, 0.5f * kUnitsPerMetre * target.depth_scale);
+    gl.DrawArrays(GL_TRIANGLES, original_first, GLsizei(occluders.size() / 3));
+    gl.Enable(GL_STENCIL_TEST);
+    gl.UniformMatrix3fv(s.u_m, 1, 0, cam);
+    for (const Batch& face : faces) apply(face);
+    gl.UniformMatrix3fv(s.u_m, 1, 0, ident);
+    gl.Uniform1f(u_near, 0);
+    gl.Disable(GL_DEPTH_TEST);
+    gl.DepthMask(0);
+  }
 
   // ---- palette: one pass per index ----
   gl.ColorMask(1, 1, 1, 1);
