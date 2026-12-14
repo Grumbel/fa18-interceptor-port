@@ -152,25 +152,25 @@ mouse or arrows, move with **WASD**, rise with **E** and descend with **Q**.
 The original Amiga game only supports a **digital** joystick (four
 directions + fire on port 2) — it never reads the proportional pot
 registers.  The left stick is therefore thresholded to digital
-directions.  Remaining functions are mapped to buttons and two hold
-layers that work like pie menus (hold the shoulder, push the stick
-into a direction: the entry fires immediately; click the stick for the
-centre entry):
+directions.  Hold **RB** for the shifted actions.  Brakes are the
+game's Backspace key and ECM is **J** (plain **E** is eject).
 
 | Input | Action |
 |-------|--------|
-| Left stick / D-pad | Fly |
+| Left stick | Fly |
+| D-pad up / down / left / right | Brakes / gear / arrestor hook / ECM |
 | A | Fire |
-| B | Select weapon |
-| X | Cycle target |
-| Y | Map |
-| LT / RT | Throttle down / up |
-| Start / Back | Pause / debug menu (see below) |
-| LS click / RS click | Brakes / Gear |
-| Right stick X / Y | Rudder / Zoom |
-| **LB + stick** (push) | Systems pie: N radar, E target, S map, W HUD, NE ECM, SE chaff, SW flare, NW arrestor, stick click = gear |
-| **LB + face** | A HUD, B ECM, X chaff, Y flare |
-| **RB + stick** (push) | View pie (keypad directions); stick click = forward, **RB+A** = outside view |
+| X / Y / B | Next weapon / next target / radar range |
+| Back / Start | Map / debug menu |
+| LS click / RS click | Chaff / flare |
+| Right stick Y | Throttle (up increases) |
+| Right stick X, LT / RT | Rudder |
+| **RB + Start** | Eject |
+| **RB + right stick** | Look around (keypad views) |
+| **RB + left stick Y** | Zoom (up zooms in) |
+| **RB + LS click / RS click** | Outside view / tower view |
+| **RB + D-pad up / down** | HUD / rescue pod |
+| **RB + D-pad left / right** | Unassigned |
 
 ### Remaster options and debug menu
 
@@ -244,7 +244,7 @@ selected at startup because the visible window needs an OpenGL context.
 - `--stats`: show flight/object diagnostics at the actual top-left corner
   of the viewport, including in widescreen. `--fps`: show measured window
   presentation FPS (which can differ from the 120/180/240 Hz target).
-- **Back** (keyboard: Insert) opens the debug menu. **Graphics >** contains
+- **Start** (keyboard: Insert) opens the debug menu. **Graphics >** contains
   3D renderer and scale (original/software/OpenGL), widescreen, render FPS
   (60/120/180/240, only effective in OpenGL), full detail, stats overlay,
   FPS counter, an **Amiga blitter** on/off switch, and a separate **Amiga
@@ -280,7 +280,8 @@ selected at startup because the visible window needs an OpenGL context.
   new geometry is not yet connected to the renderer.
   **Controls >** contains analog-stick steering and the controller/keyboard
   reference; **Extras >** contains Mesh Viewer and text pacing. The main
-  menu retains Resume, Save/Load states, Send ESC and Quit. Press Esc/B to
+  menu retains Resume, Save/Load states, End mission (Esc), Mission select
+  (Shift-Esc) and Quit. Press Esc/B to
   leave a submenu without closing the menu; H/Y opens the control reference
   directly from any page. Widescreen and render rate can be changed live.
   **Save states >** lists existing saves to overwrite (requires confirmation),

@@ -366,7 +366,7 @@ and port it to modern C++ with SDL2 for Linux (and other platforms).
 - `--fps` (debug menu "Graphics > FPS counter", script `fps on|off`):
   measured window presentations per second, independent of the selected
   60/120/180/240 Hz target. The first second reads zero while accumulating.
-- Debug menu: gamepad Back button (keyboard: Insert) pauses and opens
+- Debug menu: gamepad Start button (keyboard: Insert) pauses and opens
   Graphics (3D resolution, widescreen, render FPS, detail and stats),
   Controls (analog steering and keyboard/controller help), Extras (Mesh
   Viewer and text pacing), **Save states >** and **Load states >**

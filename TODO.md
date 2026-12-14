@@ -42,7 +42,9 @@ Verified with scripted runs (`--script`):
 - [x] Framebuffer origin at the game's display window ($2A81, was $2C81:
       the main menu title was cut off)
 - [x] Load directly from the ADF instead of extracted files (runtime Adf reader in src/amiga/adf.hpp; directory mode kept as fallback)
-- [ ] Optional: on-screen pie-menu overlay for the gamepad layers
+- [x] Gamepad map: left stick flies; D-pad and face buttons are direct
+      commands; hold RB for look, zoom, views, eject, HUD and rescue pod
+      (README). LB pie menu removed.
 - [x] World database decoded and editable (`--world-dump` / `--world`,
       docs/world_format.md): object maps (hunk 66), section scripts
       (hunk 65), mission spawns / routes / zones (hunk 27, in place)

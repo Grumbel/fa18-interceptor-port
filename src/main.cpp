@@ -196,7 +196,7 @@ public:
   bool sjoy[5] = {};
   // Gamepad: previous button mask for edge detection; held rawkeys for release.
   uint32_t pad_prev_btns = 0;
-  int pad_prev_hat = -1;      // pie menu: last direction while a shoulder is held (-1 none, 8 neutral)
+  int pad_prev_hat = -1;      // RB look: last right-stick direction (-1 none, 8 neutral)
   int pad_throttle_cd = 0;    // frames until next throttle step
   FrontendHotkeys debug_hotkeys;
   bool blitter_hotkey_held = false;
@@ -444,6 +444,17 @@ public:
     pending_up.push_back({frame_no + 2, rawkey});
   }
 
+  // Shift is a latched raw key ($60 -> $5ab70), not a qualifier on the
+  // following event. Queue shift-down first so the game sees it before
+  // the key, then release the key before shift.
+  void pad_tap_shifted(int rawkey) {
+    if (rawkey < 0) return;
+    machine->key_event(0x60, true);
+    machine->key_event(uint8_t(rawkey), true);
+    pending_up.push_back({frame_no + 2, rawkey});
+    pending_up.push_back({frame_no + 2, 0x60});
+  }
+
   void pad_set_held(int rawkey, bool down) {
     if (rawkey < 0 || rawkey >= 128) return;
     if (down == pad_held_key[rawkey]) return;
@@ -482,7 +493,6 @@ public:
       return int(SDL_GameControllerGetAxis(pad, a));
     };
 
-    const bool lb = btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
     const bool rb = btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
     const bool a = btn(SDL_CONTROLLER_BUTTON_A);
     const bool b = btn(SDL_CONTROLLER_BUTTON_B);
@@ -504,13 +514,13 @@ public:
     int lt = axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT);
     int rt = axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
 
-    // --- flight stick (digital JOY1DAT); suppressed while a layer is held ---
+    // --- flight stick (digital JOY1DAT). D-pad is systems, not flight.
+    // RB is the shift layer and takes the sticks. ---
     machine->analog_active = false;
-    if (!lb && !rb) {
+    if (!rb) {
       constexpr int dead = 12000;
       if (machine->analog_enabled) {
-        // Remaster: left stick is analog (radial dead zone, rescaled);
-        // the d-pad stays digital.
+        // Remaster: left stick is analog (radial dead zone, rescaled).
         float fx = float(lx) / 32767.0f, fy = float(ly) / 32767.0f;
         float m = std::sqrt(fx * fx + fy * fy);
         constexpr float dz = 0.12f;
@@ -526,87 +536,84 @@ public:
         left |= lx < -dead;
         right |= lx > dead;
       }
-      up |= du;
-      down |= dd;
-      left |= dl;
-      right |= dr;
     }
-    fire |= a;
+    if (!rb) fire |= a;
 
-    // --- edge-triggered face / menu buttons ---
+    // --- edge-triggered buttons ---
+    // 0 A, 1 B, 2 X, 3 Y, 4 Start, 5 Back, 6 LS, 7 RS,
+    // 8 D-up, 9 D-down, 10 D-left, 11 D-right
     uint32_t now = 0;
     auto bit = [&](int i, bool v) { if (v) now |= (1u << i); };
     bit(0, a); bit(1, b); bit(2, x); bit(3, y);
     bit(4, start); bit(5, back); bit(6, ls); bit(7, rs);
-    bit(8, lb); bit(9, rb);
+    bit(8, du); bit(9, dd); bit(10, dl); bit(11, dr);
     uint32_t pressed = now & ~pad_prev_btns;
-    uint32_t released = pad_prev_btns & ~now;
     pad_prev_btns = now;
 
-    // Primary (no layer): face + sticks + start/back
-    if (!lb && !rb) {
-      if (pressed & (1u << 1)) pad_tap(0x44);       // B = Return (weapon)
-      if (pressed & (1u << 2)) pad_tap(0x14);       // X = T (target)
-      if (pressed & (1u << 3)) pad_tap(0x37);       // Y = M (map)
-      if (pressed & (1u << 4)) pad_tap(0x19);       // Start = P (pause)
-      if (pressed & (1u << 5)) menu_request = true;  // Back = debug menu
-      if (pressed & (1u << 6)) pad_tap(0x41);       // LS click = brakes
-      if (pressed & (1u << 7)) pad_tap(0x24);       // RS click = gear
+    if (!rb) {
+      if (pressed & (1u << 1)) pad_tap(0x13);        // B = R (radar range)
+      if (pressed & (1u << 2)) pad_tap(0x44);        // X = Return (next weapon)
+      if (pressed & (1u << 3)) pad_tap(0x14);        // Y = T (next target)
+      if (pressed & (1u << 4)) menu_request = true;  // Start = debug menu
+      if (pressed & (1u << 5)) pad_tap(0x37);        // Back = M (map)
+      if (pressed & (1u << 6)) pad_tap(0x33);        // LS click = C (chaff)
+      if (pressed & (1u << 7)) pad_tap(0x23);        // RS click = F (flare)
+      if (pressed & (1u << 8)) pad_tap(0x41);        // D-up = Backspace (brakes)
+      if (pressed & (1u << 9)) pad_tap(0x24);        // D-down = G (gear)
+      if (pressed & (1u << 10)) pad_tap(0x20);       // D-left = A (arrestor hook)
+      if (pressed & (1u << 11)) pad_tap(0x26);       // D-right = J (ECM)
+    } else {
+      if (pressed & (1u << 4)) pad_tap_shifted(0x12);  // RB+Start = Shift-E (eject)
+      if (pressed & (1u << 6)) pad_tap(0x43);          // RB+LS = keypad Enter (outside)
+      if (pressed & (1u << 7)) pad_tap_shifted(0x43);  // RB+RS = Shift-Enter (tower)
+      if (pressed & (1u << 8)) pad_tap(0x25);          // RB+D-up = H (HUD)
+      if (pressed & (1u << 9)) pad_tap_shifted(0x23);  // RB+D-down = Shift-F (rescue pod)
+      // RB+D-left and RB+D-right are unassigned.
     }
 
-    // Hold layers act as pie menus: while LB (systems) or RB (views) is
-    // held, pushing the stick or d-pad into a direction fires that entry
-    // immediately; clicking the left stick fires the centre entry.  Face
-    // buttons are shortcuts while LB is held.  LB wins over RB.
-    {
-      // N=R, NE=J, E=T, SE=C, S=M, SW=F, W=H, NW=A, center=G
-      static const int sys_keys[9] = {
-        0x13, 0x26, 0x14, 0x33, 0x37, 0x23, 0x25, 0x20, 0x24
+    // RB + right stick: one keypad view per direction change.
+    // Keypad 8,9,6,3,2,1,4,7. A deflection already held as RB goes down
+    // does not fire until the direction changes.
+    if (rb) {
+      static const int look_keys[8] = {
+        0x3E, 0x3F, 0x2F, 0x1F, 0x1E, 0x1D, 0x2D, 0x3D
       };
-      // Keypad 8,9,6,3,2,1,4,7,5
-      static const int view_keys[9] = {
-        0x3E, 0x3F, 0x2F, 0x1F, 0x1E, 0x1D, 0x2D, 0x3D, 0x2E
-      };
-      const int* keys = lb ? sys_keys : (rb ? view_keys : nullptr);
-      if (keys) {
-        int dir = pad_dir8(lx, ly, du, dd, dl, dr);  // 8 = neutral
-        // a direction already held when the shoulder goes down does not fire
-        if (pad_prev_hat >= 0 && dir != 8 && dir != pad_prev_hat) pad_tap(keys[dir]);
-        pad_prev_hat = dir;
-        if (pressed & (1u << 6)) pad_tap(keys[8]);   // stick click = centre entry
-        if (lb) {
-          if (pressed & (1u << 0)) pad_tap(0x25);  // A = H (HUD)
-          if (pressed & (1u << 1)) pad_tap(0x26);  // B = J (ECM)
-          if (pressed & (1u << 2)) pad_tap(0x33);  // X = C (chaff)
-          if (pressed & (1u << 3)) pad_tap(0x23);  // Y = F (flare)
-        } else if (pressed & (1u << 0)) {
-          pad_tap(0x43);  // RB + A = keypad Enter (outside view)
-        }
-      } else {
-        pad_prev_hat = -1;
-      }
+      int dir = pad_dir8(rx, ry, false, false, false, false);  // 8 = neutral
+      if (pad_prev_hat >= 0 && dir < 8 && dir != pad_prev_hat) pad_tap(look_keys[dir]);
+      pad_prev_hat = dir;
+    } else {
+      pad_prev_hat = -1;
     }
 
-    // Throttle on triggers: RT = increase (+ / F10), LT = decrease (- / F1)
-    // Repeat every ~10 frames while held past the threshold.
+    // Right-stick Y: throttle. Repeat while deflected. Up increases.
+    constexpr int dead = 16000;
     if (pad_throttle_cd > 0) --pad_throttle_cd;
-    if (pad_throttle_cd == 0) {
-      if (rt > 20000) { pad_tap(0x0C); pad_throttle_cd = 8; }       // =
-      else if (lt > 20000) { pad_tap(0x0B); pad_throttle_cd = 8; }  // -
+    if (!rb && pad_throttle_cd == 0) {
+      if (ry < -dead) { pad_tap(0x0C); pad_throttle_cd = 8; }       // =
+      else if (ry > dead) { pad_tap(0x0B); pad_throttle_cd = 8; }   // -
     }
 
-    // Right stick: rudder (held while deflected)
+    // Rudder: right-stick X, unless RB is using that stick to look,
+    // plus the triggers. Opposite inputs cancel.
     constexpr int rdead = 14000;
-    pad_set_held(0x38, rx < -rdead);  // comma = rudder left
-    pad_set_held(0x39, rx > rdead);   // period = rudder right
-    // Right-stick Y: zoom [ ]
-    pad_set_held(0x1A, ry < -rdead);  // [
-    pad_set_held(0x1B, ry > rdead);   // ]
+    int rudder = 0;
+    if (!rb) {
+      if (rx < -rdead) rudder -= 1;
+      else if (rx > rdead) rudder += 1;
+    }
+    if (lt > 20000) rudder -= 1;
+    if (rt > 20000) rudder += 1;
+    pad_set_held(0x38, rudder < 0);  // comma = rudder left
+    pad_set_held(0x39, rudder > 0);  // period = rudder right
+
+    // RB + left-stick Y: zoom. Up zooms in (]), down zooms out ([).
+    pad_set_held(0x1A, rb && ly > dead);   // [
+    pad_set_held(0x1B, rb && ly < -dead);  // ]
   }
 
   int tex_w = amiga::FB_W, tex_h = amiga::FB_H;
 
-  // ---- debug menu (Back button / Insert) -------------------------------------
+  // ---- debug menu (Start button / Insert) ------------------------------------
   bool menu_request = false;
   bool mesh_viewer_request = false;
   std::string menu_status;
@@ -935,7 +942,7 @@ public:
                   "debug menu must fit at the original 320x200 resolution");
     auto item_count = [&] {
       switch (page) {
-        case Page::Main: return 8;
+        case Page::Main: return 9;
         case Page::Graphics: return new_renderer ? MAX_ITEMS : MAX_ITEMS - 2;
         case Page::Controls: return 3;
         case Page::Extras: return vr_on ? 5 : 3;
@@ -1070,8 +1077,9 @@ public:
           case 3: enter_browser(Browser::Save); break;
           case 4: enter_browser(Browser::Load); break;
           case 5: enter_page(Page::Extras); break;
-          case 6: pad_tap(0x45); open = false; break;
-          case 7: quit = true; open = false; break;
+          case 6: pad_tap(0x45); open = false; break;                 // Esc: end mission
+          case 7: pad_tap_shifted(0x45); open = false; break;        // Shift-Esc: mission select
+          case 8: quit = true; open = false; break;
         }
       } else if (page == Page::Graphics) {
         switch (item) {
@@ -1236,7 +1244,7 @@ public:
       switch (page) {
         case Page::Main:
           items = {"Resume", "Graphics >", "Controls >", "Save states >",
-                   "Load states >", "Extras >", "Send ESC to game", "Quit"};
+                   "Load states >", "Extras >", "End mission", "Mission select", "Quit"};
           break;
         case Page::Graphics:
           heading = "GRAPHICS";
@@ -2492,8 +2500,9 @@ void usage() {
           "      Ctrl+F11 original/enhanced graphics toggle,\n"
           "      F12 grab/release mouse (port 1), F11 fullscreen,\n"
           "      Pause fast-forward.  Game controller (see README):\n"
-          "      stick/d-pad fly, A fire, B weapon, X target, Y map,\n"
-          "      LT/RT throttle, LB systems pie, RB views pie, Start pause.\n"
+          "      left stick fly, A fire, X weapon, Y target, B radar,\n"
+          "      D-pad brake/gear/hook/ECM, right stick throttle/rudder,\n"
+          "      LT/RT rudder, Back map, Start debug menu, hold RB to shift.\n"
           "      Keyboard: cursor fly, F1-F10/=/- throttle, SPACE fire,\n"
           "      RETURN weapon, numpad views (full list in the manual).\n");
 }
