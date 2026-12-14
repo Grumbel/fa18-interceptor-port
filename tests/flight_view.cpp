@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "render/cockpit_light.hpp"
 #include "render/flight.hpp"
 #include "render/free_camera.hpp"
 #include "render/ground_detail.hpp"
@@ -10,6 +11,13 @@
 
 int main() {
   using namespace render;
+  // Mirror the light across the seat. The sill shadow must follow it.
+  const CockpitLight left{.6f, .8f, 0}, right{-.6f, .8f, 0}, inverted{0, -1, 0};
+  if (left.sunlight(.85f, .3f) != 0 || left.sunlight(-.85f, .3f) <= .3f ||
+      left.sunlight(-.85f, .3f) != right.sunlight(.85f, .3f) ||
+      left.sunlight(0, .01f) >= left.sunlight(0, .3f) ||
+      inverted.sunlight(0, -.05f) != 0 || inverted.sunlight(0, .3f) != 0) return 1;
+
   std::ostringstream log;
   log << "fa18-flight 4\n";
   write_sample(log, {10, 100, 200, 300, 0, 28720, 0, 17,

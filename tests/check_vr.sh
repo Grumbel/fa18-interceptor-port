@@ -43,7 +43,9 @@ FA18_VR_SIM=0,0,0,90,640,1000 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/s
 FA18_VR_SIM=0,0,0,90,640,64 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/cockpit.ppm" "$adf" >"$tmp/cockpit.log" 2>&1
 "$bin" --renderer original "${args[@]}" --screenshot 4000 "$tmp/orig.ppm" "$adf" >"$tmp/orig.log" 2>&1
 
-python3 - "$tmp/orig.ppm" "$tmp/ahead.ppm" "$tmp/right.ppm" "$tmp/up.ppm" "$tmp/stereo.ppm" "$tmp/cockpit.ppm" "$tmp/aft.ppm" "$tmp/sun.ppm" <<'EOF2'
+# The same seat lighting should reach the desktop and both eye images.
+"$bin" --renderer new "${args[@]}" --screenshot 4000 "$tmp/lit.ppm" "$adf" >"$tmp/lit.log" 2>&1
+python3 - "$tmp/orig.ppm" "$tmp/ahead.ppm" "$tmp/right.ppm" "$tmp/up.ppm" "$tmp/stereo.ppm" "$tmp/cockpit.ppm" "$tmp/aft.ppm" "$tmp/sun.ppm" "$tmp/lit.ppm" <<'EOF2'
 import sys
 
 def ppm(path):
@@ -88,12 +90,16 @@ for eye in (0, 1):
             bad.append((eye, x, y, ahead(eye * E + ex, ey), orig(x, y)))
 if bad:
     sys.exit(f'FAIL: head straight: pixels differ from the original picture: {bad}')
+dw, dh, desktop = ppm(sys.argv[9])
+def panel_pixel(x,y):
+    width = dh * 4 // 3
+    return desktop((dw-width)//2 + int((x+.5)*width/320), int((y+.5)*dh/200))
 same = total = 0
 for y in range(150, 199):
     for x in range(1, 319):
         # an original pixel is 1.5 pixels here: only those within one colour
-        c = orig(x, y)
-        if any(orig(x + dx, y + dy) != c for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+        c = panel_pixel(x, y)
+        if any(panel_pixel(x + dx, y + dy) != c for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
             continue
         ex, ey = eye_pixel(x, y)
         total += 1
@@ -169,7 +175,7 @@ def coverage(view, colour):
     return sum(view(x, top + y) == colour for x in range(0, E, 2) for y in range(0, E, 2))
 if coverage(up, (56, 67, 75)) < 200 or coverage(aft, (133, 142, 149)) < 300:
     sys.exit('FAIL: missing canopy bow or aircraft wing')
-print(f'head straight: panel {same}/{total} pixels as the original; turned and raised head ok; '
+print(f'head straight: panel {same}/{total} pixels as the lit desktop; turned and raised head ok; '
       f'stereo: runway {best} pixels further right in the left eye (eyes 1 m apart); '
       f'with 64 mm the HUD is the same in both eyes, the panel shifted by {shifts[0]} / {shifts[1]} pixels')
 EOF2

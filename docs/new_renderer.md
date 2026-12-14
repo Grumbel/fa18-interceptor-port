@@ -76,6 +76,21 @@ while keeping the sun and its halo. Both VR eyes use the head
 direction so their brightness matches. Turning away restores the view
 immediately. Debug overlays remain readable.
 
+### Cockpit lighting
+
+**Graphics > Cockpit lighting** switches between the original palette
+and a sunlit panel. The new renderer transforms the sun into seat axes
+before applying any headset rotation. Both eyes see the same lighting.
+The grey nose artwork and panel paint receive warm direct light and
+cool ambient light. The HUD, coloured displays and warning lights keep
+their original colours.
+
+The panel is flat artwork. `render/cockpit_light.hpp` approximates a
+sloping instrument face, side sills and a projecting lip to cast soft
+shadows as the aircraft turns or rolls. These shadows are local to the
+front panel. The VR cockpit shell and outside scenery cast no shadows
+onto it.
+
 ### Ground detail
 
 The near-ground marks come from the original distance table at
@@ -339,8 +354,8 @@ Environment switches: `FA18_NO_INTERPOLATION`, `FA18_SHADOW_ALPHA=x`
 ## Open
 
 - Pause and everything outside the 3D view is the game's 320x200 screen.
-- Cockpit and HUD are the original's pixels (drawn per picture, so they
-  move smoothly); a vector HUD and a 3D cockpit come next.
+- The front panel and HUD retain the original pixel resolution. Cockpit
+  lighting changes the panel colours after each redraw.
 - Unmatched derived vertices, shadows and effects can still move in fixed-point steps.
 - `$42f48` / `$3f284` run on the shadow only for their plane masks; about
   a third of the shadow's time.
@@ -349,7 +364,7 @@ Environment switches: `FA18_NO_INTERPOLATION`, `FA18_SHADOW_ALPHA=x`
 - VR: `--vr` (docs/vr.md) follows the head and draws the scene in stereo
   (each primitive carries its unit, `Prim::unit`); the HUD's symbols are
   at infinity, the rest of the cockpit a flat picture 0.7 m ahead
-  (`Frame::overlay_hud`); a 3D cockpit is open.
+  (`Frame::overlay_part`), surrounded by the VR cockpit shell.
 
 ## Adding buildings
 

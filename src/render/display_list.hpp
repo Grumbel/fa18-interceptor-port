@@ -93,6 +93,8 @@ struct MovingObject {
   uint32_t animation = 0;
 };
 
+enum class OverlayPart : uint8_t { Other, Hud, Panel };
+
 struct Frame {
   int player_model = 0;
   std::vector<MovingObject> objects;
@@ -123,10 +125,9 @@ struct Frame {
   // palette index of each of the 320x200 pixels, and whether the pixel was
   // drawn at all (0: the 3D view shows through).  Empty if not available.
   std::vector<uint8_t> overlay_index, overlay_mask;
-  // Of the drawn pixels, those of the HUD's symbols (1; the routines under
-  // $47ec0 except its frame, drawn from $48e22), which a headset shows at infinity;
-  // the rest (panel, nose, HUD frame, messages) is the cockpit.
-  std::vector<uint8_t> overlay_hud;
+  // HUD symbols are at infinity. Only physical panel artwork receives light.
+  std::vector<OverlayPart> overlay_part;
+  std::array<float, 3> seat_sun{}; // before head tracking
   uint64_t game_frame = 0;       // machine frame of the newer snapshot
 };
 

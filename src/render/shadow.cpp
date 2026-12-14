@@ -941,6 +941,11 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
     }
     if (interpolate) rot = slerp(prev.cam.rot, cur.cam.rot, alpha);
     M3 seat_rot = rot;  // the game's own view direction at this moment
+    // $43306 uses the world direction (-4, 7, -4), of length nine.
+    for (size_t r = 0; r < 3; ++r) {
+      const auto* axis = &seat_rot.m[3*r];
+      out.seat_sun[r] = float((-4 * axis[0] + 7 * axis[1] - 4 * axis[2]) / 9);
+    }
     if (view.head) {
       M3 h;
       for (int i = 0; i < 9; ++i) h.m[i] = double(view.head_from_seat[size_t(i)]);
@@ -1053,10 +1058,17 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
       read_planes(out.overlay_index);
       cap.stubs_on = true;
       if (std::getenv("FA18_SHADOW_2D_TRACE")) trace_owners(out.game_frame);
-      out.overlay_hud.assign(320 * 200, 0);
-      for (size_t i = 0; i < out.overlay_hud.size(); ++i) {
+      out.overlay_part.assign(320 * 200, OverlayPart::Other);
+      const int top = int(s16(sm.r16(0x5ac7c))) + 1;
+      const bool panel = !cam.external && std::abs(top - 145) <= 1;
+      for (size_t i = 0; i < out.overlay_part.size(); ++i) {
         const uint32_t o = owner[i] ? owner[i] : owner_a[i];
-        out.overlay_hud[i] = o != 0 && (o == 0x47ec0 || hud_part(o)) && o != hud_frame;
+        if ((o == 0x47ec0 || hud_part(o)) && o != hud_frame)
+          out.overlay_part[i] = OverlayPart::Hud;
+        // $455ba draws the nose. The static panel below the 3D viewport
+        // survives both fill passes, so its untouched pixels have no owner.
+        else if (panel && (o == 0x455ba || (i >= size_t(top * 320) && (o == 0 || o == 0x45368))))
+          out.overlay_part[i] = OverlayPart::Panel;
       }
       out.overlay_mask.assign(320 * 200, 0);
       for (size_t i = 0; i < out.overlay_index.size(); ++i) {
@@ -1071,7 +1083,7 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
     } else {
       out.overlay_index.clear();
       out.overlay_mask.clear();
-      out.overlay_hud.clear();
+      out.overlay_part.clear();
     }
   } catch (...) {
     cap.stubs_on = true;
@@ -1164,7 +1176,7 @@ bool Shadow::init(amiga::Machine& game, const std::string& disk_path, std::strin
     }
   }
   s.cap.install(s.sm, true);
-  // which part of the HUD draws a pixel (Frame::overlay_hud)
+  // which part of the HUD draws a pixel (Frame::overlay_part)
   for (uint32_t a : Impl::hud_parts) s.sm.add_pc_hook(a, [&s, a] { s.enter_part(a); });
   glr::set_object_observer([&s](uint32_t mesh, uint32_t stream, bool distant) {
     if (native::g_machine == &s.sm) s.cap.on_object(mesh, stream, distant);

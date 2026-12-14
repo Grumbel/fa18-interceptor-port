@@ -4,6 +4,7 @@
 #include "font6x10.hpp"
 #include "native/game_state.hpp"
 #include "render/gl_scene.hpp"
+#include "render/cockpit_light.hpp"
 #include "render/moving.hpp"
 #include "render/free_camera.hpp"
 #include "render/shadow.hpp"
@@ -151,6 +152,7 @@ public:
   // --renderer new: the window is an OpenGL window drawn by render::GlScene
   // from the display lists of render::Shadow; no SDL_Renderer exists.
   bool new_renderer = false;
+  bool cockpit_lighting = true;
   render::Shadow shadow;
   render::GlScene gls;
   SDL_GLContext new_ctx = nullptr;
@@ -928,13 +930,13 @@ public:
     // from the executable on the ADF.
     auto run_mesh_viewer = [&] { run_mesh_viewer_standalone(bg, w, h); };
 
-    constexpr int MAX_ITEMS = 10;
+    constexpr int MAX_ITEMS = 11;
     static_assert(8 + 16 + MAX_ITEMS * 12 + 3 + 2 * 13 + font6x10::H <= 200,
                   "debug menu must fit at the original 320x200 resolution");
     auto item_count = [&] {
       switch (page) {
         case Page::Main: return 8;
-        case Page::Graphics: return new_renderer ? MAX_ITEMS : MAX_ITEMS - 1;
+        case Page::Graphics: return new_renderer ? MAX_ITEMS : MAX_ITEMS - 2;
         case Page::Controls: return 3;
         case Page::Extras: return vr_on ? 5 : 3;
       }
@@ -1100,7 +1102,8 @@ public:
           case 6: fps_on = !fps_on; break;
           case 7: set_original_blitter_writes(!machine->original_blitter_writes()); break;
           case 8: set_original_bitplane_scanout(!machine->original_bitplane_scanout()); break;
-          case 9: gls.set_sun_glare(!gls.sun_glare()); break;
+          case 9: cockpit_lighting = !cockpit_lighting; break;
+          case 10: gls.set_sun_glare(!gls.sun_glare()); break;
         }
       } else if (page == Page::Controls) {
         switch (item) {
@@ -1247,8 +1250,10 @@ public:
                      (machine->original_blitter_writes() ? "on" : "OFF (debug)"),
                    std::string("Amiga bitplanes: ") +
                      (machine->original_bitplane_scanout() ? "visible" : "HIDDEN (debug)")};
-          if (new_renderer)
+          if (new_renderer) {
+            items.push_back(std::string("Cockpit lighting: ") + (cockpit_lighting ? "on" : "off"));
             items.push_back(std::string("Sun whiteout: ") + (gls.sun_glare() ? "on" : "off"));
+          }
           break;
         case Page::Controls:
           heading = "CONTROLS";
@@ -1713,10 +1718,12 @@ public:
   }
   // Cockpit, HUD and messages as the game drew them, with the palette of
   // each screen row (the panel has its own colours); false if there is none.
-  // With `split` the HUD's symbols go to new_hud instead (Frame::overlay_hud).
+  // With `split` the HUD's symbols go to new_hud instead (Frame::overlay_part).
   bool new_make_overlay(const uint32_t* rows, bool split = false) {
     if (!rows || new_frame.overlay_index.size() != size_t(amiga::FB_W) * amiga::FB_H) return false;
-    split = split && new_frame.overlay_hud.size() == new_frame.overlay_index.size();
+    if (new_frame.overlay_part.size() != new_frame.overlay_index.size()) return false;
+    const auto& sun = new_frame.seat_sun;
+    const render::CockpitLight light{sun[0], sun[1], sun[2]};
     new_overlay.resize(new_frame.overlay_index.size());
     new_hud.assign(split ? new_overlay.size() : 0, 0u);
     for (int y = 0; y < amiga::FB_H; ++y)
@@ -1725,11 +1732,12 @@ public:
         const uint32_t c = new_frame.overlay_mask[i]
                                ? 0xFF000000u | (rows[size_t(y) * 32 + (new_frame.overlay_index[i] & 31)] & 0xFFFFFFu)
                                : 0u;
-        if (split && new_frame.overlay_hud[i]) {
+        if (split && new_frame.overlay_part[i] == render::OverlayPart::Hud) {
           new_hud[i] = c;
           new_overlay[i] = 0u;
         } else {
-          new_overlay[i] = c;
+          new_overlay[i] = cockpit_lighting && new_frame.overlay_part[i] == render::OverlayPart::Panel
+                             ? light.shade(c, x, y, new_frame.view_rows) : c;
         }
       }
     return true;

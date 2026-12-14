@@ -68,7 +68,7 @@ middle of the left eye’s picture.
   How: the shadow runs the 2D block (`Shadow::Impl::draw_2d`) with the
   bitplanes compared after each routine and at the entries of `$47ec0`'s
   parts (PC hooks); the last routine to change a pixel owns it, in either
-  of the two passes (`Frame::overlay_hud`).  The panel's static pixels are
+  of the two passes (`Frame::overlay_part`).  The panel's static pixels are
   drawn by no routine in the frame (cockpit).  `FA18_SHADOW_2D_TRACE=1`
   prints the owners per picture, `FA18_SHADOW_2D_DUMP=file.ppm` draws
   them.
