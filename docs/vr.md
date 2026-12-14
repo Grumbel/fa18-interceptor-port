@@ -59,8 +59,9 @@ middle of the left eye’s picture.
 - **Cockpit and HUD apart**: the game's screen is split by the routine
   that drew each pixel.  The HUD's symbols (everything `$47ec0` draws,
   crosshair and waterline marks included) stay at infinity, as a real
-  HUD is collimated.  The rest (instrument panel, nose `$455ba`, the HUD's
-  frame, drawn by `$48d4a` from `$48e22` on, messages) is a flat picture
+  HUD is collimated.  The rest (instrument panel, nose `$455ba` and its
+  tip, which `$47ec0` draws with `$47f02`, the HUD's frame, drawn by
+  `$48d4a` from `$48e22` on, messages) is a flat picture
   0.7 m ahead of the seat, so it has depth and moves against the world
   when the head moves.  Debug menu, Extras, "VR cockpit": 0.5 to 1.5 m,
   or at infinity (the whole screen as one picture, as before).

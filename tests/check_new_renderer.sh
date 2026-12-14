@@ -106,11 +106,19 @@ assert paint(160,135)[0] > centre(160,135)[0]
 assert paint(40,146)[0] < centre(40,146)[0]
 assert paint(40,184)[0] > centre(40,184)[0]
 assert paint(310,167)[0] < centre(310,167)[0]
+# The nose tip ($47f02, x 158..161, rows 129..132) is lit with the nose.
+def nose_tip(x, y):
+    return 158 <= x <= 161 and 129 <= y < 133
+assert paint(160,130) != centre(160,130)
 for y in range(200):
     for x in range(320):
         c = centre(x,y)
-        if y < 133 or len(set(c)) > 1 or c == (0,0,0):
+        if (y < 133 and not nose_tip(x,y)) or len(set(c)) > 1 or c == (0,0,0):
             assert paint(x,y) == c, (x,y,c,paint(x,y))
+# The panel's rounded top corners show the 3D view, not its dark border.
+for x, y in [(0, 146), (2, 150), (319, 146), (317, 150)]:
+    assert orig_at(x, y) == (17, 17, 17), (x, y, orig_at(x, y))
+    assert centre(x, y) == orig_at(20, 140), (x, y, centre(x, y), orig_at(20, 140))
 # The 3D view continues beside the 4:3 centre in a wide window.
 if ox > 8 and at(2, 5) != centre(20, 10):
     sys.exit('FAIL: no sky beside the centre of a wide window')

@@ -703,6 +703,7 @@ struct Shadow::Impl {
   static constexpr uint32_t hud_frame = 0x48e22;
   static constexpr uint32_t hud_parts[] = {0x47f02, 0x48d4a, hud_frame, 0x48ed4, 0x489cc,
                                            0x46864, 0x46968, 0x47f74, 0x4873c};
+  static constexpr uint32_t nose_tip = 0x47f02;
   static bool hud_part(uint32_t a) { return std::find(std::begin(hud_parts), std::end(hud_parts), a) != std::end(hud_parts); }
   void enter_part(uint32_t addr) {
     // only as parts of the HUD: some may be called from elsewhere too
@@ -749,6 +750,31 @@ struct Shadow::Impl {
         }
         std::fclose(o);
       }
+  }
+  // The panel's rounded upper corners are painted in its dark border
+  // colour, which the original shows below the 3D view. Make the colour
+  // run from the two top corners (4-connected, so the rim stops it) show
+  // the scene instead.
+  static void cut_panel_corners(Frame& out, int top) {
+    if (top < 0 || top >= 200) return;
+    std::vector<int> todo;
+    for (int seed : {top * 320, top * 320 + 319}) {
+      if (!out.overlay_mask[size_t(seed)] || out.overlay_part[size_t(seed)] != OverlayPart::Panel) continue;
+      const uint8_t c = out.overlay_index[size_t(seed)];
+      todo.push_back(seed);
+      while (!todo.empty()) {
+        const int i = todo.back();
+        todo.pop_back();
+        const auto u = size_t(i);
+        if (!out.overlay_mask[u] || out.overlay_index[u] != c || out.overlay_part[u] != OverlayPart::Panel) continue;
+        out.overlay_mask[u] = 0;
+        const int x = i % 320, y = i / 320;
+        if (x > 0) todo.push_back(i - 1);
+        if (x < 319) todo.push_back(i + 1);
+        if (y > top) todo.push_back(i - 320);
+        if (y < 199) todo.push_back(i + 320);
+      }
+    }
   }
   void fill_view(uint8_t value);
   void read_planes(std::vector<uint8_t>& out);
@@ -1063,12 +1089,13 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
       const bool panel = !cam.external && std::abs(top - 145) <= 1;
       for (size_t i = 0; i < out.overlay_part.size(); ++i) {
         const uint32_t o = owner[i] ? owner[i] : owner_a[i];
-        if ((o == 0x47ec0 || hud_part(o)) && o != hud_frame)
-          out.overlay_part[i] = OverlayPart::Hud;
-        // $455ba draws the nose. The static panel below the 3D viewport
-        // survives both fill passes, so its untouched pixels have no owner.
-        else if (panel && (o == 0x455ba || (i >= size_t(top * 320) && (o == 0 || o == 0x45368))))
+        // $455ba draws the nose; the HUD's $47f02 its tip (pen 8, moved
+        // with the nose). The static panel below the 3D viewport survives
+        // both fill passes, so its untouched pixels have no owner.
+        if (panel && (o == 0x455ba || o == nose_tip || (i >= size_t(top * 320) && (o == 0 || o == 0x45368))))
           out.overlay_part[i] = OverlayPart::Panel;
+        else if ((o == 0x47ec0 || hud_part(o)) && o != hud_frame && o != nose_tip)
+          out.overlay_part[i] = OverlayPart::Hud;
       }
       out.overlay_mask.assign(320 * 200, 0);
       for (size_t i = 0; i < out.overlay_index.size(); ++i) {
@@ -1080,6 +1107,7 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
           ++partial_pixels;
         }
       }
+      if (panel) cut_panel_corners(out, top);
     } else {
       out.overlay_index.clear();
       out.overlay_mask.clear();

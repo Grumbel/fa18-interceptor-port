@@ -81,7 +81,12 @@ immediately. Debug overlays remain readable.
 **Graphics > Cockpit lighting** switches between the original palette
 and a sunlit panel. The new renderer transforms the sun into seat axes
 before applying any headset rotation. Both eyes see the same lighting.
-The grey nose artwork and panel paint receive warm direct light and
+The panel's rounded upper corners are painted in its dark border
+colour below the original's 3D view; that colour, flood-filled from the
+two top corners up to the rim, is left transparent so the scene shows
+there.
+
+The grey nose artwork (with its tip, `$47f02`) and panel paint receive warm direct light and
 cool ambient light. The HUD, coloured displays and warning lights keep
 their original colours.
 
