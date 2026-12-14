@@ -331,6 +331,18 @@ Environment switches: `FA18_NO_INTERPOLATION`, `FA18_SHADOW_ALPHA=x`
 
 ## Adding buildings
 
+    ./build/fa18 --renderer new --haze --buildings examples/bay-area.buildings ORIGINAL.adf
+
+The Bay Area example adds 2,111 boxes in 21 districts. Look for low
+airport hotels and offices on the left in Free Flight 1, then fly north
+along the peninsula toward the San Francisco skyline. Oakland has a
+smaller downtown cluster across the bay. The street grids and heights
+are fictional, fitted to the game’s coastline. Each box can stand in
+for a whole block. District comments in the file mark groups you can
+edit or remove.
+
+### Small airfield example
+
     ./build/fa18 --renderer new --buildings examples/airfield.buildings ORIGINAL.adf
     ./build/fa18 --vr --buildings examples/airfield.buildings ORIGINAL.adf
 

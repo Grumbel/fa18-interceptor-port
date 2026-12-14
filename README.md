@@ -29,7 +29,9 @@ dependencies and measures how much captured geometry reaches OpenGL.
 bridges directly from the maps and models on your disk. Try `--haze` for
 atmospheric perspective or
 `--original-scenery` to compare the game's object selection. Add
-placements with `--buildings examples/skyline.buildings` or
+2,111 buildings across 21 Bay Area districts with
+`--buildings examples/bay-area.buildings`. For smaller examples, try
+`--buildings examples/skyline.buildings` or
 `--buildings examples/bridge.buildings`. See the
 [new renderer notes](docs/new_renderer.md) for what still uses the
 original scene code and how to extend the scenery.
