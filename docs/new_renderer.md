@@ -51,12 +51,23 @@ then compare RAM histories with an uninterrupted flight.
 | Buildings, towers, hills and three bridges | World maps and decoded static meshes | Independent GL depth pass, optional haze |
 | Runway pavement and markings | World maps and decoded flat meshes | Ordered GL passes with depth testing and optional haze |
 | Added placements | Text file, boxes or decoded meshes | Same depth pass |
-| Sky, sun, sea and land backdrop | Camera, fixed solar direction and decoded water tiles | GL stencil and palette |
+| Sky, sea and land backdrop | Camera and decoded water tiles | GL stencil and palette |
+| Sun | Fixed world direction from `$43306` | Angular shading on the sky hemisphere |
 | Ground patches and road lines | Distant map meshes in world units | Ordered GL passes before the airfields |
 | Scenario models | Live slots matched to offline template meshes | Independent GL depth pass |
 | Ground dots and triangles | Repeating ground pattern from the disk | Plane-2 stencil operations |
 | Cockpit views of the player aircraft, unmatched models and effects | Game state and original drawing routines on the shadow machine | Captured primitives in painter order |
 | HUD and instrument panel | Original 2D routines on the shadow machine | Textures, split by depth in VR |
+
+### Sun
+
+Each eye samples the sky along its own viewing rays. The sun has an
+angular radius of about 2.6 degrees, matching eight rows at the original
+forward focal length. Its centre brightens toward white and the gold
+glow fades with angular distance. Stencil bit 5 marks sky samples so
+foreground geometry occludes the glow. A flat eye image stretches near
+the edges under perspective projection. The solid angle remains constant
+as the head turns, measured by `tests/check_flight_view.sh`.
 
 ### Ground detail
 

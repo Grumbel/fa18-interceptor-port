@@ -63,8 +63,9 @@ cat >"$tmp/sun" <<'EOF'
 fa18-flight 1
 1 273926156 100000 279254192 -4090 10800 0 17
 2 273526156 300000 279454192 -4090 10800 0 17
+3 273526156 300000 279454192 -4090 6000 0 17
 EOF
-for time in 1 2; do
+for time in 1 2 3; do
   "$build/fa18-view" "$tmp/water" "$tmp/sun" "$time" "$tmp/sun$time.ppm" 2>"$tmp/sun$time.log"
 done
 # Move an aircraft across a fixed camera, then remove it for comparison.
@@ -192,13 +193,22 @@ marks = [(smooth[k:k+3], detailed[k:k+3]) for k in range(0, len(smooth), 3)
          if smooth[k:k+3] != detailed[k:k+3]]
 assert len(marks) > 30
 assert set(marks) == {(land, bytes(3)), (sea, bytes.fromhex('888888'))}
-sun = bytes.fromhex('dd9922')
+# Sum the solid angles of bright pixels. A fixed pixel disc would
+# lose nearly half its apparent area when viewed off axis.
+def solar_area(image):
+    fx, fy = 480 * 168/128, 324 * 252/128
+    return sum((1 + ((x-638)/fx)**2 + ((y-322)/fy)**2)**-1.5 / (fx*fy)
+               for i in range(0, len(image), 3) if image[i] > 245
+               for y, x in [divmod(i//3, 1280)])
+
 solar = view('sun1')
-assert 2500 < solar.count(sun) < 2700
-points = [divmod(i//3, 1280) for i in range(0, len(solar), 3) if solar[i:i+3] == sun]
-height, width = (max(axis) - min(axis) for axis in zip(*points))
-assert abs(width - height) <= 1, (width, height)
-assert view('sun1') == view('sun2')
+assert solar == view('sun2')
+area = solar_area(solar)
+assert 0.006 < area < 0.0066, area
+assert abs(solar_area(view('sun3')) / area - 1) < 0.02
+# Bright centre, darker limb and a halo outside the sphere.
+row = 3 * (322*1280 + 638)
+assert solar[row+1] > solar[row+3*26+1] > solar[row+3*34+1] > sky[1]
 empty = view('plane4')
 for i, (left, right) in enumerate([(300, 500), (550, 730), (780, 980)], 1):
     image = view(f'plane{i}')

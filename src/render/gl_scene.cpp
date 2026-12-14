@@ -202,6 +202,7 @@ const char* kSceneFragment = R"(
 precision mediump float;
 #endif
 uniform vec4 u_colour;
+uniform bool u_sun;
 varying vec3 v_km;
 const vec3 air = vec3(132.0, 180.0, 240.0) / 255.0;
 uniform float u_height_km; // positive for sea, negative for sky, zero for geometry
@@ -213,6 +214,20 @@ float bayer2(vec2 p) {
   return 2.0 * abs(b.x - b.y) + b.y;
 }
 void main() {
+  if (u_sun) {
+    // $43306 points towards (-8192, 14336, -8192). Chord distance
+    // stays well conditioned near the centre even at mediump precision.
+    // Eight rows at the standard focal length of 90 * 252/128 pixels.
+    vec3 ray = normalize(v_km);
+    float r = length(ray - vec3(-4.0, 7.0, -4.0) / 9.0) * 22.15;
+    float mu = sqrt(max(0.0, 1.0 - r*r));
+    vec3 gold = vec3(1.0, 0.60, 0.14);
+    vec3 core = mix(gold, vec3(1.0, 1.0, 0.86), mu);
+    float glow = 0.55 * exp(-1.6 * max(0.0, r - 1.0));
+    float face = 1.0 - smoothstep(0.98, 1.02, r);
+    gl_FragColor = mix(vec4(gold, 1.0) * glow, vec4(core, 1.0), face);
+    return;
+  }
   float distance_km = length(v_km);
   if (u_height_km > 0.0) {
     // v_km is a direction on the reflected sky mesh in this pass.
@@ -455,7 +470,7 @@ struct GlScene::Impl {
   Cockpit cockpit;
   std::array<float, 3> panel_size{};
   GL gl{};
-  GLint u_near = -1, u_km = -1, u_height_km = -1;
+  GLint u_sun = -1, u_near = -1, u_km = -1, u_height_km = -1;
   bool haze = false;
   const bool audit = std::getenv("FA18_SCENE_AUDIT") != nullptr;
   size_t submitted_placements = 0;
@@ -557,7 +572,7 @@ struct GlScene::Impl {
   void apply(const Batch& b) {
     if (b.op.copy3to2) {
       gl.StencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-      gl.StencilMask(4);
+      gl.StencilMask(4 | 32);
       gl.StencilFunc(GL_EQUAL, 12, 8);
       gl.DrawArrays(b.mode, b.first, b.count);
       gl.StencilFunc(GL_EQUAL, 0, 8);
@@ -566,7 +581,7 @@ struct GlScene::Impl {
     }
     if (b.op.set | b.op.clr) {
       gl.StencilFunc(GL_ALWAYS, b.op.set, 0xFF);
-      gl.StencilMask(GLuint(b.op.set | b.op.clr));
+      gl.StencilMask(GLuint(b.op.set | b.op.clr | 32));
       gl.StencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
       gl.DrawArrays(b.mode, b.first, b.count);
     }
@@ -810,8 +825,8 @@ bool GlScene::init(GetProc proc, std::string& err) {
   if (!load_gl(proc, s.gl, err)) return false;
   GLint bits = 0;
   s.gl.GetIntegerv(GL_STENCIL_BITS, &bits);
-  if (bits < 5) {
-    err = "the OpenGL window has no stencil buffer";
+  if (bits < 6) {
+    err = "the OpenGL window needs at least six stencil bits";
     return false;
   }
   s.gl.GetIntegerv(GL_DEPTH_BITS, &bits);
@@ -824,6 +839,7 @@ bool GlScene::init(GetProc proc, std::string& err) {
   if (!s.scene_prog || !s.image_prog) return false;
   s.u_m = s.gl.GetUniformLocation(s.scene_prog, "u_m");
   s.u_km = s.gl.GetUniformLocation(s.scene_prog, "u_km");
+  s.u_sun = s.gl.GetUniformLocation(s.scene_prog, "u_sun");
   s.u_height_km = s.gl.GetUniformLocation(s.scene_prog, "u_height_km");
   s.u_near = s.gl.GetUniformLocation(s.scene_prog, "u_near");
   s.u_off = s.gl.GetUniformLocation(s.scene_prog, "u_off");
@@ -1113,21 +1129,6 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   std::vector<V3> v;
   std::vector<std::pair<double, double>> flat;
   std::vector<int> tris;
-  // $43306 projects the fixed direction (-8192, 14336, -8192).
-  // Like the sky, the sun has no translation or stereo parallax.
-  auto sun_axis = [&](size_t row) {
-    const auto& m = f.camera.rot;
-    return (-4 * m[3*row] + 7 * m[3*row+1] - 4 * m[3*row+2]) * f.camera.scale[row];
-  };
-  const double sun_z = sun_axis(2);
-  if (sun_z > 0) {
-    const double cx = -sun_axis(0) / (sun_z * widen) - half;
-    const double cy = 0.105 + 0.9 * sun_axis(1) / (sun_z * heighten) - py;
-    const auto start = s.buf.size();
-    // Preserve the eight-row radius in square output pixels.
-    disc(cx, cy, 0, 8 * py * target.vh / target.vw, 8 * py);
-    s.batch({9, 6}, start);
-  }
   // The original point and triangle writers modify only plane 2.
   // Project relative to each eye but select marks once about the head.
   auto ground_vertex = [&](double x, double z) {
@@ -1337,7 +1338,8 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     w.count = GLsizei(water_count);
     if (w.count > 0) s.apply(w);
     Batch sky;  // plane 0 set; over the open sea plane 1 is cleared as well
-    sky.op.set = 1;
+    // Bit 5 marks untouched sky even when a foreground face uses sky blue.
+    sky.op.set = 1 | 32;
     if (f.backdrop & 2) sky.op.clr = 2;
     sky.first = GLint(sky_first);
     sky.count = 12;
@@ -1426,11 +1428,22 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
                  float(c & 255) / 255.f, 1.f);
     gl.DrawArrays(GL_TRIANGLES, quad_first, 6);
   }
+  // Interpolate world directions on the sky hemisphere. The eye's
+  // projection supplies the ray at each pixel, even across a view edge.
+  gl.Enable(GL_BLEND);
+  gl.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  gl.StencilFunc(GL_EQUAL, 32, 48);
+  gl.UniformMatrix3fv(u_clip, 1, 0, target.clip);
+  gl.UniformMatrix3fv(u_m, 1, 0, cam);
+  gl.Uniform3f(u_km, 1, 1, 1);
+  gl.Uniform1i(u_sun, 1);
+  gl.DrawArrays(GL_TRIANGLES, GLint(sky_first), 12);
+  gl.Uniform1i(u_sun, 0);
+  gl.Uniform3f(u_km, 0, 0, 0);
+  gl.UniformMatrix3fv(u_m, 1, 0, ident);
   if (haze) {
     // Reuse the depth seed to tint captured primitives after their palette
     // operations. Claim each sample once, skipping already tinted scenery.
-    gl.Enable(GL_BLEND);
-    gl.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     gl.StencilMask(16);
     gl.StencilFunc(GL_EQUAL, 0, 16);
     gl.StencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
@@ -1462,8 +1475,8 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     }
     gl.Uniform1f(u_height_km, 0);
     gl.Uniform3f(u_km, 0, 0, 0);
-    gl.Disable(GL_BLEND);
   }
+  gl.Disable(GL_BLEND);
   gl.Disable(GL_STENCIL_TEST);
   gl.Disable(GL_SCISSOR_TEST);
   gl.StencilMask(0xFF);
