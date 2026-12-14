@@ -176,7 +176,10 @@ For a close view of both halves in free flight 1, use
 a light blue (#84b4f0). The blend weight is 0.20 × (1 − exp(−distance
 in km / 8)), about 4% at 2 km and 14% at 10 km. Even at the horizon
 surfaces retain 80% of their original colour, keeping land and sea
-distinct. The sky, cockpit and HUD keep their original colours.
+distinct. The sky uses the same 20% tint at the horizon, fading smoothly
+to its original colour about 37 degrees above it. The gradient follows
+the horizon through turns and head movement. The cockpit and HUD keep
+their original colours.
 The option also works with `--original-scenery` and requires 24 depth bits.
 
 Independent scenery writes tinted RGB and sets stencil bit 4. After the

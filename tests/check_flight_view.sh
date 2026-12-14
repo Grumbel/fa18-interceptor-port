@@ -193,7 +193,11 @@ marks = [(smooth[k:k+3], detailed[k:k+3]) for k in range(0, len(smooth), 3)
 assert len(marks) > 30
 assert set(marks) == {(land, bytes(3)), (sea, bytes.fromhex('888888'))}
 sun = bytes.fromhex('dd9922')
-assert 2100 < view('sun1').count(sun) < 2200
+solar = view('sun1')
+assert 2500 < solar.count(sun) < 2700
+points = [divmod(i//3, 1280) for i in range(0, len(solar), 3) if solar[i:i+3] == sun]
+height, width = (max(axis) - min(axis) for axis in zip(*points))
+assert abs(width - height) <= 1, (width, height)
 assert view('sun1') == view('sun2')
 empty = view('plane4')
 for i, (left, right) in enumerate([(300, 500), (550, 730), (780, 980)], 1):

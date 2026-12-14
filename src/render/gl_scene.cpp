@@ -204,7 +204,7 @@ precision mediump float;
 uniform vec4 u_colour;
 varying vec3 v_km;
 const vec3 air = vec3(132.0, 180.0, 240.0) / 255.0;
-uniform float u_height_km;
+uniform float u_height_km; // positive for sea, negative for sky, zero for geometry
 
 // Ordered rounding before the 8-bit colour write. Screen coordinates keep
 // the pattern stationary between presentations, including during a pause.
@@ -221,6 +221,10 @@ void main() {
   // Aerial perspective keeps at least 80% of the surface contrast,
   // even at grazing incidence. Both passes use the same blue tint.
   float tint = 0.20 * (1.0 - exp(-distance_km / 8.0));
+  if (u_height_km < 0.0) {
+    // Match the distant surface tint at the horizon, fading with elevation.
+    tint = 0.20 * (1.0 - smoothstep(0.0, 0.6, normalize(v_km).y));
+  }
   // Zero alpha requests a premultiplied layer over resolved colours.
   gl_FragColor = u_colour.a == 0.0 ? vec4(air, 1.0) * tint
                                   : vec4(mix(u_colour.rgb, air, tint), 1.0);
@@ -1055,14 +1059,14 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
       occluders.push_back(float(depth));
     }
   };
-  auto disc = [&](double cx, double cy, double depth, double r) {
+  auto disc = [&](double cx, double cy, double depth, double rx, double ry) {
     const int seg = 32;
     for (int i = 0; i < seg; ++i) {
       const double a0 = 2 * std::numbers::pi * i / seg,
                    a1 = 2 * std::numbers::pi * (i + 1) / seg;
       clip_point(cx, cy, depth);
-      clip_point(cx + r * px * std::cos(a0), cy + r * py * std::sin(a0), depth);
-      clip_point(cx + r * px * std::cos(a1), cy + r * py * std::sin(a1), depth);
+      clip_point(cx + rx * std::cos(a0), cy + ry * std::sin(a0), depth);
+      clip_point(cx + rx * std::cos(a1), cy + ry * std::sin(a1), depth);
     }
   };
   auto quad = [&](double cx, double cy, double hx, double hy, double depth) {
@@ -1120,7 +1124,8 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     const double cx = -sun_axis(0) / (sun_z * widen) - half;
     const double cy = 0.105 + 0.9 * sun_axis(1) / (sun_z * heighten) - py;
     const auto start = s.buf.size();
-    disc(cx, cy, 0, 8);
+    // Preserve the eight-row radius in square output pixels.
+    disc(cx, cy, 0, 8 * py * target.vh / target.vw, 8 * py);
     s.batch({9, 6}, start);
   }
   // The original point and triangle writers modify only plane 2.
@@ -1233,7 +1238,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
         double cx = -v[0].x / v[0].z - half, cy = 0.105 + 0.9 * v[0].y / v[0].z - py;
         const double depth = v[0].z * p.unit;
         if (p.kind == Prim::Disc) {
-          disc(cx, cy, depth, p.radius);
+          disc(cx, cy, depth, p.radius * px, p.radius * py);
         } else {
           if (p.w == 2) cx -= 0.5 * px;  // columns x-1 and x
           if (p.h == 2) cy += 0.5 * py;
@@ -1444,15 +1449,18 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     // Reflect the sky hemisphere about its exact horizon. Intersect each
     // eye ray with sea level in the shader, without a finite far edge.
     gl.Uniform1f(u_near, 0);
+    gl.UniformMatrix3fv(u_m, 1, 0, cam);
+    gl.Uniform3f(u_km, 1, 1, 1);
+    gl.Uniform1f(u_height_km, -1);
+    gl.DrawArrays(GL_TRIANGLES, GLint(sky_first), 12);
     const float height = float(f.camera.y + eye_world[1]) * km;
     if (height > 0) {
       for (int r = 0; r < 3; ++r) cam[3 + r] = -cam[3 + r];
       gl.UniformMatrix3fv(u_m, 1, 0, cam);
-      gl.Uniform3f(u_km, 1, 1, 1);
       gl.Uniform1f(u_height_km, height);
       gl.DrawArrays(GL_TRIANGLES, GLint(sky_first), 12);
-      gl.Uniform1f(u_height_km, 0);
     }
+    gl.Uniform1f(u_height_km, 0);
     gl.Uniform3f(u_km, 0, 0, 0);
     gl.Disable(GL_BLEND);
   }

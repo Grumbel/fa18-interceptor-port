@@ -114,12 +114,12 @@ for i in range(4000, 4008):
     captured, fogged = image('captured', i), image('fogged', i)
     assert captured(.147,.38)[2] < fogged(.147,.38)[2] <= captured(.147,.38)[2] + 6
     assert abs(clear(.5,.54)[2] - haze(.5,.54)[2]) <= 1
-    for x,y in [(.5,.2), (.5,.9)]:
-        assert clear(x,y) == haze(x,y)
+    assert clear(.5,.2)[2] < haze(.5,.1)[2] < haze(.5,.2)[2] < haze(.5,.3)[2]
+    assert clear(.5,.9) == haze(.5,.9)
     for x in (.255, .755):
         assert original(x,.48) == original(x,.3)
         assert turned(x,.48) != original(x,.48)
         assert mist(x,.48) != turned(x,.48)
-        assert mist(x,.3) == original(x,.3)
+        assert mist(x,.3)[2] > original(x,.3)[2]
 print('PASS')
 PY
