@@ -33,9 +33,11 @@ fa18-flight 4
 7 0 45000 0 0 0 0 17 -1 0 1 14 -9 0 0 250000 0 0 0 0 0 0
 8 0 45001 0 0 0 0 17 -1 0 1 14 -9 0 0 250000 0 0 0 0 0 0
 9 0 45000 0 0 0 0 17 -1 0 1 14 -10 0 0 250000 0 0 0 0 0 0
+10 0 45000 0 0 0 0 17 -1 0 1 14 -9 53944 0 54200 0 -3600 0 0 0 0
+11 0 45000 0 0 0 0 17 -1 0 1 14 -10 1086 0 110000 0 3600 0 0 0 0
 POSES
 export SDL_VIDEODRIVER=offscreen
-for frame in {1..9}; do
+for frame in {1..11}; do
   "$build/fa18-view" "$tmp/water" "$tmp/poses" "$frame" "$tmp/$frame.ppm" "$tmp/map"
 done
 python3 - "$tmp" <<'PY'
@@ -76,9 +78,30 @@ def paint(frame):
     return {i for i in range(0, len(image), 3) if image[i:i+3] == b'\x66'*3}
 
 a, b = paint(7), paint(8)
-assert len(a) > 3000 and len(a ^ b) < 60, (len(a), len(a ^ b))
+# At this range the tapered deck lines reach the one-pixel minimum.
+# Both models cover about 2412 paint pixels at 720p.
+assert len(a) > 2300 and len(a ^ b) < 60, (len(a), len(a ^ b))
 assert paint(9) == a
-print('PASS: flight state, phase tables, gear, afterburner, radar and deck paint')
+# Oblique close-ups of opposite island walls. Each digit of 65 must
+# form one connected stroke, including the horizontal bars.
+for frame in (10, 11):
+    image = pixels(frame)
+    ink = {(x, y) for y in range(240, 480) for x in range(465, 815)
+           if image[(y*1280+x)*3:(y*1280+x+1)*3] == b'\x77'*3}
+    sizes = []
+    while ink:
+        stack = [ink.pop()]
+        size = 0
+        while stack:
+            x, y = stack.pop()
+            size += 1
+            for point in ((x-1, y), (x+1, y), (x, y-1), (x, y+1)):
+                if point in ink:
+                    ink.remove(point)
+                    stack.append(point)
+        sizes.append(size)
+    assert len(sizes) == 2 and min(sizes) > 600, (frame, sizes)
+print('PASS: flight state, phase tables, gear, afterburner, radar and carrier paint')
 PY
 # A single horizontal mesh line centred in a 720p image should span
 # two or three rows depending on subpixel placement. Use a legacy map
