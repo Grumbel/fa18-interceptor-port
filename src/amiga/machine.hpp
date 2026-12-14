@@ -261,6 +261,12 @@ public:
   // at most ~180 passes/s, in-flight messages at most ~10 steps/s);
   // game_frame in flow.cpp.
   bool text_pace = false;
+  // Remaster option: game speed in percent of the game's own 15 fps cap
+  // (100, 75, 50, 25).  Below 100 game_frame (flow.cpp) waits after the
+  // original frame limiter until 1/15 s * 100 / game_speed has passed:
+  // the simulation steps once per frame, so this slows the whole game
+  // like the slower original hardware did (a stock A500: ~50%).
+  int game_speed = 100;
   bool analog_active = false;
   float analog_x = 0.0f, analog_y = 0.0f;
   // Right-stick throttle lever. The engine hook in controls.cpp spools

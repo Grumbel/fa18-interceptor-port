@@ -352,6 +352,11 @@ and port it to modern C++ with SDL2 for Linux (and other platforms).
   `tests/check_gl_hud_digits.sh`, `tests/check_gl_heading.sh` and
   `tests/check_gl_direct.sh` when changing the flight HUD compositor.
 
+- `--game-speed 100|75|50|25` (debug menu Controls, script `gamespeed N`):
+  caps the in-flight frame rate at 15 × N/100 fps after the original
+  limiter (flow.cpp `pace_game_speed`), so the per-frame simulation plays
+  at A500-like speed (≈50%); docs/frame_timing.md.
+
 - `--text-pace` (debug menu "Text pacing", script `textpace on|off`):
   the text stream $478f2 at stock A500 pace: menu passes of game_frame
   (no frame limiter there) limited to 3 per vblank, in flight stepped at

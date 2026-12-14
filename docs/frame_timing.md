@@ -76,6 +76,34 @@ Remaster option, off by default (debug menu "Text pacing", script
   i.e. the A500's rate).  The state machine waits for messages to finish
   (`$5aad8` < 0); that wait just gets longer.
 
+## Game speed (`--game-speed`)
+
+Remaster option, default 100 (debug menu Controls > Game speed cycles
+100/75/50/25 %, script `gamespeed N`).  The port always reaches the 15 fps
+cap, while a stock A500 runs 5–12 fps in flight; since every simulation
+step is per frame, the port plays the game faster than the original did.
+With `game_speed` < 100, `game_frame` (flow.cpp) waits after the original
+limiter `$3987e` until 1/15 s × 100/game_speed has passed since the
+previous frame (a running deadline, so short stalls are caught up, but at
+most one period).  50 % gives 7.5 fps, about the stock A500 pace.  The
+wait is emulated time (`idle_until`), like the original busy wait, so
+audio and vblanks keep running; the wall-clock timers above stay real
+time, as on the A500.  The `--renderer new` interpolation keeps the
+picture smooth at the lower simulation rate.  Native game frame only
+(`--native off` ignores it).  Measured in the cockpit_dynamic replay:
+14.94 / 7.58 / 3.75 game frames/s at 100 / 50 / 25 %.
+
+The JOTD WHDLoad slave (docs/whdload/F-18InterceptorHD.s, "speed
+regulation fix" by paraj, off with Custom3) is a fixed cap of the same
+kind: patched in at PL offset `$08286`, it waits for at least 4 vblanks
+per in-flight frame (12.5 fps on PAL, ≈83 % here) and in text screens
+for one vblank every 5th pass.  So on fast Amigas the game also runs
+faster than on a stock A500; the port's 100 % (15 fps) corresponds to
+the game's own NTSC cap.
+
+Not done: choosing the speed automatically (e.g. matching the A500's
+ground speed per real second), or a dt-based simulation (see below).
+
 ## Higher frame rates
 
 Raising the cap (`$5abb6` = 30, or skipping the wait in `$3998c`) would

@@ -250,6 +250,13 @@ selected at startup because the visible window needs an OpenGL context.
 - `--text-pace`: menu texts, briefings and cockpit messages at the pace of
   a stock A500 (they otherwise run several times faster; the game itself
   is not slowed down, see docs/frame_timing.md).
+- `--game-speed 100|75|50|25` (debug menu Controls > Game speed, script
+  `gamespeed N`): the port runs at the game's own 15 fps cap, while a
+  stock A500 managed 5–12 fps in flight; since the simulation advances a
+  fixed step per frame, the game plays faster than on the original.  Below
+  100% the frame rate is capped at 15 × N/100 fps (50% ≈ stock A500).
+  Wall-clock timers stay real time, as on the original.  Needs the native
+  game frame (`--native on`, the default).
 - `--stats`: show flight/object diagnostics at the actual top-left corner
   of the viewport, including in widescreen. `--fps`: show measured window
   presentation FPS (which can differ from the 120/180/240 Hz target).
