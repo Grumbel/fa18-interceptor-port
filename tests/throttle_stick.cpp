@@ -57,6 +57,10 @@ int main() {
   assert(arrived(40, 40, false));
   assert(!arrived(119, 120, false));
 
+  auto hold = [](Lever& l, float y, int frames, int actual, bool ab) {
+    for (int i = 0; i < frames; ++i) integrate(l, y, actual, ab, true);
+  };
+
   Lever s;
   integrate(s, -1.f, 40, false, true);
   assert(s.live && s.stick_held);
@@ -66,77 +70,78 @@ int main() {
   integrate(s, 0.1f, 40, false, true);
   assert(!s.live && s.value == 0.f);  // inside the dead zone
 
+  // One long up press stops at 100%; holding it there does not light AB.
   s = {};
-  for (int i = 0; i < 30; ++i) integrate(s, -1.f, 0, false, true);
+  hold(s, -1.f, 120, 0, false);
   assert(target_of(s) == kMilitary);
-  assert(s.ab_hold == 1);
-
-  for (int i = 0; i < 13; ++i) integrate(s, -1.f, 120, false, true);
+  // Release, then up again: afterburner once the press is confirmed.
+  hold(s, 0.f, 1, 120, false);
+  hold(s, -1.f, kConfirm - 1, 120, false);
   assert(target_of(s) == kMilitary);
-  integrate(s, -1.f, 120, false, true);  // 15th frame spent at the top
+  hold(s, -1.f, 1, 120, false);
   assert(target_of(s) == kAfterburner);
-
-  // Springing back, including a bounce past centre, keeps afterburner.
-  // A short poke down does too. A press that holds cancels it and stays
-  // at military power until the stick comes back; the next press reduces.
-  for (float y : {-0.55f, -0.30f, 0.f, 0.35f, 0.15f, 0.f})
+  // Letting go, with a spring-back bounce through centre, keeps it.
+  for (float y : {-0.55f, -0.30f, 0.f, 0.6f, 0.6f, 0.35f, 0.f})
     integrate(s, y, 120, true, true);
   assert(target_of(s) == kAfterburner);
-  integrate(s, 0.70f, 120, true, true);
-  integrate(s, 0.70f, 120, true, true);
-  assert(target_of(s) == kAfterburner);
-  for (int i = 0; i < kDownConfirm; ++i) integrate(s, 0.70f, 120, true, true);
+  // A held down press cancels it and stays at 100% however long it holds.
+  hold(s, 1.f, kConfirm, 120, true);
   assert(target_of(s) == kMilitary);
-  for (int i = 0; i < 12; ++i) integrate(s, 0.70f, 120, true, true);
+  hold(s, 1.f, 60, 120, false);
   assert(target_of(s) == kMilitary);
-  integrate(s, 0.f, 120, false, true);
-  assert(target_of(s) == kMilitary);
-  for (int i = 0; i < kDownConfirm; ++i) integrate(s, 0.70f, 120, false, true);
+  // Release, then down again: the throttle comes down.
+  hold(s, 0.f, 1, 120, false);
+  hold(s, 1.f, 3, 120, false);
   assert(target_of(s) < kMilitary && target_of(s) > 0);
 
-  // Full up arms afterburner again after another hold at the top.
-  while (target_of(s) < kMilitary) integrate(s, -1.f, 120, false, true);
-  assert(target_of(s) == kMilitary && s.ab_hold == 1);
-  for (int i = 0; i < 13; ++i) integrate(s, -1.f, 120, false, true);
-  assert(target_of(s) == kMilitary);
-  integrate(s, -1.f, 120, false, true);
-  assert(target_of(s) == kAfterburner);
-
-  // Full down reaches idle and stays there while held.
+  // A long down press stops at idle and never enters reverse.
   s = {};
-  for (int i = 0; i < 40; ++i) integrate(s, 1.f, 80, false, true);
+  hold(s, 1.f, 120, 80, false);
   assert(target_of(s) == 0);
-  assert(!s.in_reverse);
-  // Release, then a new down, sweeps into reverse. The stick only has
-  // to pass a wide threshold, not sit on the mechanical stop.
-  integrate(s, 0.f, 0, false, true);
-  for (int i = 0; i < kDownConfirm; ++i) integrate(s, 0.55f, 0, false, true);
-  assert(s.in_reverse);
+  // Release, then a held down press from idle enters reverse and keeps going.
+  hold(s, 0.f, 1, 0, false);
+  hold(s, 0.55f, kConfirm - 1, 0, false);
+  assert(target_of(s) == 0);
+  hold(s, 0.55f, 1, 0, false);
   assert(target_of(s) < 0);
-  // Engine already at idle, lever retired: one held down is the extra press.
-  s = {};
-  for (int i = 0; i < kDownConfirm; ++i) integrate(s, 0.55f, 0, false, true);
-  assert(s.in_reverse);
-  assert(target_of(s) < 0);
-  s = {};
-  for (int i = 0; i < 40; ++i) integrate(s, 0.70f, 80, false, true);
-  assert(target_of(s) == 0 && !s.in_reverse);
-  integrate(s, 0.f, 0, false, true);
-  s.live = false;
-  for (int i = 0; i < kDownConfirm; ++i) integrate(s, 0.55f, 0, false, true);
-  assert(s.in_reverse);
-  assert(target_of(s) < 0);
-  const int mid = target_of(s);
-  integrate(s, 0.f, mid, false, true);
-  assert(target_of(s) == mid);  // centred stick holds the reverse level
-  for (int i = 0; i < 40; ++i) integrate(s, 1.f, target_of(s), false, true);
+  hold(s, 1.f, 60, -20, false);
   assert(target_of(s) == kReverseMin);
+  const int mid = target_of(s);
+  hold(s, 0.f, 1, mid, false);
+  assert(target_of(s) == mid);  // centred stick holds the reverse level
+  // Up from reverse stops at idle, even when held.
+  hold(s, -1.f, 120, mid, false);
+  assert(target_of(s) == 0);
+  // Release, then up again: forward thrust.
+  hold(s, 0.f, 1, 0, false);
+  hold(s, -1.f, 3, 0, false);
+  assert(target_of(s) > 0);
 
-  // Centred stick keeps a scripted command. Leaving flight drops it.
+  // A stick that jumps across centre without a neutral frame starts a
+  // new press: down from afterburner, then straight up, is not re-armed.
+  s = {};
+  s.live = true;
+  s.value = float(kAfterburner);
+  hold(s, 1.f, kConfirm, 120, true);
+  assert(target_of(s) == kMilitary);
+  hold(s, -1.f, kConfirm, 120, false);
+  assert(target_of(s) == kAfterburner);  // fresh up press at 100%
+
+  // A lever that retired with the burner lit picks it up again: a down
+  // press drops the burner, it does not reduce power.
+  s = {};
+  hold(s, 1.f, kConfirm + 10, 120, true);
+  assert(target_of(s) == kMilitary);
+  // Engine already at idle, lever retired: one held down enters reverse.
+  s = {};
+  hold(s, 0.55f, kConfirm, 0, false);
+  assert(target_of(s) < 0);
+
+  // Leaving flight drops the press.
   s.script_hold = true;
   s.stick_held = false;
   integrate(s, 0.f, 120, false, true);
-  assert(s.script_hold && target_of(s) == kReverseMin);
+  assert(s.script_hold && target_of(s) < 0);
   integrate(s, -1.f, 120, true, false);
   assert(!s.live && !s.script_hold && s.show == 0);
 

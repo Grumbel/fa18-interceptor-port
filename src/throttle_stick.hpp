@@ -8,16 +8,21 @@
 //               mode: 1 up, 2 down.
 // '=' and '-' only set that mode and clear the request, so a stick that
 // taps them never moves the lever itself. This helper owns the lever and
-// tells the engine which way to spool. Holding the stick at the top for a
-// moment asks for afterburner (121), the same second step as F10 twice.
-// Letting the stick spring back keeps afterburner. A down press has to
-// hold past a wide threshold before it cancels the burner and stays at
-// military power; the next press then changes the throttle. The engine
-// only clears the burner flag on a downward spool (a second F10 does not
-// either), so the stick clears that flag itself. A down press stops at
-// idle. Reverse (−32) starts on the next press after that one is released,
-// including when the engine is already idle. The press latches with
-// hysteresis: a resting stick and a one-frame bounce are not presses.
+// tells the engine which way to spool.
+//
+// The stick works in presses: a press starts when the stick leaves the
+// dead zone and ends when it comes back. What a press may do is decided
+// when it starts, so it never crosses a detent on its own:
+//   up,   below 100%      raise, stopping at 100%
+//   up,   at 100%         afterburner (121)
+//   up,   in reverse      raise, stopping at idle
+//   down, in afterburner  drop to 100% and hold it
+//   down, above idle      lower, stopping at idle
+//   down, at idle         reverse, down to −32
+// Afterburner on/off and entering reverse need the press to hold past
+// kActionOn for kConfirm frames, so a spring-back bounce through centre
+// does not count. The engine only clears the burner flag on a downward
+// spool (a second F10 does not either), so the hook clears it itself.
 #pragma once
 
 #include <algorithm>
@@ -33,11 +38,21 @@ constexpr int kReverseMin = -32;  // engine byte clamp in the downward spool
 constexpr float kSweepFrames = 30.f;  // full travel at 60 Hz, stick at the stop
 constexpr int kAfterburnerHold = 15;  // extra frames at the top before AB
 constexpr float kDeadzone = 0.22f;    // resting noise stays neutral
-constexpr float kDownOn = 0.48f;      // a real down press, short of the stop
-constexpr float kDownOff = 0.28f;     // stick must come back this far to end it
-constexpr float kUpOn = -0.62f;       // afterburner detent
-constexpr float kUpOff = -0.40f;      // leave the detent
-constexpr int kDownConfirm = 4;       // frames held down before the press counts
+constexpr float kActionOn = 0.5f;     // a press that changes mode goes this far
+constexpr int kConfirm = 5;           // frames past kActionOn before it counts
+constexpr float kSnap = 3.f;          // within this of 0 / 100% counts as there
+
+enum class Press : uint8_t {
+  None,
+  Raise,        // up, clamp at 100%
+  ArmBurner,    // up from 100%: afterburner once confirmed
+  HoldBurner,   // up while in afterburner: nothing
+  RaiseToIdle,  // up from reverse, clamp at 0
+  DropBurner,   // down from afterburner: 100% once confirmed, then nothing
+  Lower,        // down, clamp at 0
+  EnterReverse, // down from idle: reverse once confirmed
+  LowerReverse, // down in reverse, clamp at −32
+};
 
 struct Lever {
   float value = 0.f;       // −32..120, or 121 while afterburner is requested
@@ -45,15 +60,9 @@ struct Lever {
   bool stick_held = false; // physical stick is outside the dead zone
   bool script_hold = false;
   int show = 0;            // frames to keep the bar after the stick centres
-  int ab_hold = 0;
-  int down_hold = 0;       // frames past kDownOn, until the press latches
-  bool down_latched = false;
-  bool prev_down = false;
-  bool up_latched = false;
-  bool ab_drop = false;    // this press cancelled afterburner; hold military
-  bool idle_hold = false;  // this press is resting at 0; do not enter reverse
-  bool rev_ready = false;  // that press was released; the next one may
-  bool in_reverse = false;
+  int dir = 0;             // current press: −1 up, +1 down, 0 none
+  Press press = Press::None;
+  int confirm = 0;         // frames this press spent past kActionOn
 };
 
 inline bool commanding(const Lever& s) { return s.stick_held || s.script_hold; }
@@ -119,6 +128,19 @@ inline bool arrived(int actual, int target, bool afterburner_lit) {
   return actual == target;
 }
 
+inline Press classify(const Lever& s, int dir) {
+  if (dir < 0) {
+    if (s.value > float(kMilitary) + 0.5f) return Press::HoldBurner;
+    if (s.value >= float(kMilitary) - kSnap) return Press::ArmBurner;
+    if (target_of(s) < 0) return Press::RaiseToIdle;
+    return Press::Raise;
+  }
+  if (s.value > float(kMilitary) + 0.5f) return Press::DropBurner;
+  if (target_of(s) < 0) return Press::LowerReverse;
+  if (s.value <= kSnap) return Press::EnterReverse;
+  return Press::Lower;
+}
+
 // `stick_y` is an SDL axis: −1 full up (more throttle) .. +1 full down.
 // `actual` is the signed engine byte. Out of flight the lever is dropped
 // so a menu cannot keep a stale command.
@@ -128,44 +150,18 @@ inline void integrate(Lever& s, float stick_y, int actual, bool afterburner_lit,
     s.live = false;
     s.stick_held = false;
     s.script_hold = false;
-    s.ab_hold = 0;
-    s.down_hold = 0;
-    s.down_latched = false;
-    s.prev_down = false;
-    s.up_latched = false;
-    s.ab_drop = false;
     s.show = 0;
-    s.idle_hold = false;
-    s.rev_ready = false;
-    s.in_reverse = false;
+    s.dir = 0;
+    s.press = Press::None;
+    s.confirm = 0;
     return;
-  }
-  if (s.up_latched) {
-    if (stick_y > kUpOff) s.up_latched = false;
-  } else if (stick_y < kUpOn) {
-    s.up_latched = true;
-  }
-  if (s.down_latched) {
-    if (stick_y < kDownOff) {
-      s.down_latched = false;
-      s.down_hold = 0;
-    }
-  } else if (stick_y > kDownOn) {
-    if (++s.down_hold >= kDownConfirm) s.down_latched = true;
-  } else {
-    s.down_hold = 0;
-  }
-  const bool down_edge = s.down_latched && !s.prev_down;
-  if (!s.down_latched) {
-    if (s.idle_hold) s.rev_ready = true;
-    s.idle_hold = false;
-    s.ab_drop = false;
   }
   const float mag = std::fabs(stick_y);
   if (mag <= kDeadzone) {
+    s.dir = 0;
+    s.press = Press::None;
+    s.confirm = 0;
     s.stick_held = false;
-    s.ab_hold = 0;
-    s.prev_down = s.down_latched;
     if (s.script_hold) {
       s.show = 75;
     } else if (s.live && !arrived(actual, target_of(s), afterburner_lit)) {
@@ -175,63 +171,62 @@ inline void integrate(Lever& s, float stick_y, int actual, bool afterburner_lit,
     }
     return;
   }
-  const float shaped = std::copysign((mag - kDeadzone) / (1.f - kDeadzone), stick_y);
   if (!s.live) {
-    if (actual < 0) {
+    // The lever retired once the engine arrived; pick it up where the
+    // engine is, including a burner that is still lit.
+    if (afterburner_lit && actual >= kMilitary)
+      s.value = float(kAfterburner);
+    else if (actual < 0)
       s.value = float(std::clamp(actual, kReverseMin, -2));
-      s.in_reverse = true;
-    } else {
+    else
       s.value = float(std::clamp(actual, 0, kMilitary));
-    }
     s.live = true;
-    s.rev_ready = false;
-    s.idle_hold = false;
   }
   s.stick_held = true;
   s.show = 75;
-  const float step = (-shaped) * (float(kMilitary) / kSweepFrames);
-  if (s.in_reverse) {
-    s.value = std::clamp(s.value + step, float(kReverseMin), float(kMilitary));
-    if (s.value > 0.5f) {
-      s.in_reverse = false;
-      s.rev_ready = false;
-      s.idle_hold = false;
-      s.value = std::min(s.value, float(kMilitary));
-    }
-  } else if (s.value > float(kMilitary)) {
-    // Off the top, through centre, and a short bounce stay in afterburner.
-    // A down press that holds long enough cancels it and waits there.
-    if (down_edge) {
-      s.value = float(kMilitary);
-      s.ab_hold = 0;
-      s.ab_drop = true;
-    }
-  } else if (s.ab_drop && s.down_latched) {
-    // The rest of the cancelling press does not reduce throttle.
-  } else {
-    const bool at_idle = s.value <= 0.5f;
-    if (down_edge && at_idle && (s.rev_ready || actual == 0)) {
-      s.in_reverse = true;
-      s.rev_ready = false;
-      s.idle_hold = false;
-      s.value = std::clamp(step, float(kReverseMin), 0.f);
-    } else {
-      s.value = std::clamp(s.value + step, 0.f, float(kMilitary));
-      if (s.down_latched && s.value <= 0.5f) {
-        s.idle_hold = true;
-        s.rev_ready = false;
-        s.value = 0.f;
-      }
-    }
+  const int dir = stick_y < 0.f ? -1 : 1;
+  if (dir != s.dir) {  // a new press, also when the stick skips centre
+    s.dir = dir;
+    s.press = classify(s, dir);
+    s.confirm = 0;
   }
-  s.prev_down = s.down_latched;
-  if (!s.in_reverse && s.up_latched && s.value >= float(kMilitary) - 0.5f) {
-    if (++s.ab_hold >= kAfterburnerHold) {
-      s.value = float(kAfterburner);
-      s.ab_drop = false;
-    }
-  } else if (!s.up_latched || s.value < float(kMilitary) - 0.5f) {
-    s.ab_hold = 0;
+  bool confirmed = false;
+  if (mag >= kActionOn && s.confirm < kConfirm) confirmed = ++s.confirm == kConfirm;
+  const float shaped = std::copysign((mag - kDeadzone) / (1.f - kDeadzone), stick_y);
+  const float step = (-shaped) * (float(kMilitary) / kSweepFrames);
+  switch (s.press) {
+    case Press::None:
+    case Press::HoldBurner:
+      break;
+    case Press::Raise:
+      s.value = std::clamp(s.value + step, 0.f, float(kMilitary));
+      break;
+    case Press::ArmBurner:
+      if (confirmed)
+        s.value = float(kAfterburner);
+      else if (s.value <= float(kMilitary))
+        s.value = std::clamp(s.value + step, 0.f, float(kMilitary));
+      break;
+    case Press::RaiseToIdle:
+      s.value = std::clamp(s.value + step, float(kReverseMin), 0.f);
+      break;
+    case Press::DropBurner:
+      if (confirmed) s.value = float(kMilitary);
+      break;
+    case Press::Lower:
+      s.value = std::clamp(s.value + step, 0.f, float(kMilitary));
+      break;
+    case Press::EnterReverse:
+      if (confirmed) {
+        s.value = -2.f;
+        s.press = Press::LowerReverse;
+      } else {
+        s.value = std::clamp(s.value + step, 0.f, float(kMilitary));
+      }
+      break;
+    case Press::LowerReverse:
+      s.value = std::clamp(s.value + step, float(kReverseMin), -2.f);
+      break;
   }
 }
 
