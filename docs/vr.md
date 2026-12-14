@@ -38,11 +38,17 @@ middle of the left eye’s picture.
   game's zoom therefore changes nothing in the headset.
 - The game's 320x200 screen is a picture in the directions the original's
   projection gives its pixels (`GlScene::draw_screen_eye`): the HUD stays
-  on what it marks, the instrument panel is in front of the pilot, and
-  below the panel a black console goes on downwards.  For the cockpit and
-  the HUD the shadow gets the game's own matrix back, so they are the
-  original's whatever the head does.  Outside the flight the screen is
+  on what it marks, the live instrument panel is a texture on the front
+  of a 3D cockpit. The shadow restores the game’s view matrix before
+  drawing the panel and HUD so head motion leaves their contents intact.  Outside the flight the screen is
   shown at 80% of that size.
+- When the game draws the instrument panel, the pilot sits inside a
+  modelled tub with a windscreen bow, seat, stick and side consoles.
+  The extra switches and stick are decorative. The wings, fuselage and
+  tail come from the player aircraft’s nearest exterior mesh in the ADF
+  (twin-tail $49d54 or single-tail $4dcc0). The seat origin is the apex
+  of the original canopy. The cockpit has its own depth pass so the
+  closed exterior model cannot cover the controls.
 - **Stereo**: each eye sees the scene from its own position (the
   runtime's eye poses, so the headset's IPD), and moving the head moves
   the eyes (relative to the seat,
@@ -108,10 +114,11 @@ One picture costs one run of the shadow (about 2.5 ms) and two draws.
   (degrees: right, up, clockwise; field of view and size of an eye's
   picture; distance of the eyes, default 64, 0 = mono) replaces the
   headset by a fixed head and puts both eyes side by side into the
-  window.  Head straight (mono): the original's pixels are where its
-  projection puts them; turned and raised head; stereo (1 m apart, to
-  make it measurable): sky and panel the same in both eyes, the runway
-  further right in the left eye; RAM hashes as the original renderer's.
+  window. Looking straight ahead in mono preserves the original pixel
+  projection. Turning reveals the wing and looking up shows
+  the windscreen bow. Stereo checks cover runway disparity at 1 m eye
+  separation and panel disparity and HUD alignment at 64 mm. It also
+  compares RAM hashes against the original renderer.
 - The OpenXR session, with Monado's simulated headset and no display
   (stdin must be a pipe):
 
@@ -141,7 +148,6 @@ to look when SteamVR refuses something.
 ## Open
 
 - Stereo and head position not yet judged in a real headset.
-- A 3D cockpit instead of the flat screen.
 - Controllers (OpenXR actions), Windows, OpenGL ES.
 - The stats / fps overlay is only in the window.
 - With a swapchain format that is not sRGB (none seen) colours are too

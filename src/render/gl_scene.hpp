@@ -67,18 +67,19 @@ class GlScene {
   // called with the eye's size).  The frame must have been built for the
   // head this eye belongs to (Shadow::View::head).
   void draw_scene_eye(const Frame& f, const uint32_t* palette, const EyeView& eye);
+  void set_airframes(const std::vector<mesh_viewer::Model>& models);
   // A picture for draw_screen_eye (kept until replaced).
   void set_image(int slot, const uint32_t* argb, int w, int h, bool blend);
   // The picture of `slot` as the original's 320x200 screen, at infinity in
   // the directions the original's projection (row scales `scale`) gives its
   // pixels, as seen from a head turned by `head_from_seat`.  `size` scales
-  // it about the view direction; `console` continues its lower edge
-  // downwards in black (the instrument panel does not float).  With
+  // it about the view direction. With `console`, draw the cockpit and
+  // player airframe around the live instrument texture. With
   // `distance` (metres) > 0 the picture is a plane that far ahead of the
   // seat instead, seen from the eye's place (EyeView::pos): the cockpit.
   void draw_screen_eye(int slot, const EyeView& eye, const std::array<float, 9>& head_from_seat,
                        const std::array<float, 3>& scale, float size, bool blend, bool console,
-                       float distance = 0);
+                       float distance = 0, int player_model = 0);
   // The size of the bound framebuffer, without clearing it.
   void set_size(int win_w, int win_h);
 

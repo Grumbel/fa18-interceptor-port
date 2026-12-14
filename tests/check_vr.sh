@@ -32,6 +32,7 @@ export SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy
 
 args=(--det-timing --fast --frames 4010 --script "$repo/tests/scenarios/free1.txt" --ram-hash 50)
 FA18_VR_SIM=0,0,0,90,640,0 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/ahead.ppm" "$adf" >"$tmp/ahead.log" 2>&1
+FA18_VR_SIM=135,-12,0,90,640,0 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/aft.ppm" "$adf" >"$tmp/aft.log" 2>&1
 FA18_VR_SIM=90,0,0,90,640,0 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/right.ppm" "$adf" >"$tmp/right.log" 2>&1
 FA18_VR_SIM=0,60,0,90,640,0 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/up.ppm" "$adf" >"$tmp/up.log" 2>&1
 # eyes 1 m apart, so that the runway's disparity is a few pixels
@@ -40,7 +41,7 @@ FA18_VR_SIM=0,0,0,90,640,1000 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/s
 FA18_VR_SIM=0,0,0,90,640,64 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/cockpit.ppm" "$adf" >"$tmp/cockpit.log" 2>&1
 "$bin" --renderer original "${args[@]}" --screenshot 4000 "$tmp/orig.ppm" "$adf" >"$tmp/orig.log" 2>&1
 
-python3 - "$tmp/orig.ppm" "$tmp/ahead.ppm" "$tmp/right.ppm" "$tmp/up.ppm" "$tmp/stereo.ppm" "$tmp/cockpit.ppm" <<'EOF2'
+python3 - "$tmp/orig.ppm" "$tmp/ahead.ppm" "$tmp/right.ppm" "$tmp/up.ppm" "$tmp/stereo.ppm" "$tmp/cockpit.ppm" "$tmp/aft.ppm" <<'EOF2'
 import sys
 
 def ppm(path):
@@ -57,6 +58,7 @@ _, _, right = ppm(sys.argv[3])
 _, _, up = ppm(sys.argv[4])
 _, _, stereo = ppm(sys.argv[5])
 _, _, cockpit = ppm(sys.argv[6])
+_, _, aft = ppm(sys.argv[7])
 E = 640                      # an eye's picture, 90 degrees wide and high
 assert w == 2 * E and h >= E, f'window is {w}x{h}'
 top = (h - E) // 2
@@ -94,9 +96,9 @@ for y in range(150, 199):
 if total < 2000 or same < total * 0.97:
     sys.exit(f'FAIL: instrument panel matches only {same}/{total} pixels')
 # beyond the original's picture: sky above, the console below the panel
-if ahead(E // 2, top + 5) != sky:
+if ahead(E // 2, top + 40) != sky:
     sys.exit('FAIL: no sky above the original picture')
-if ahead(E // 2, top + E - 5) != (0, 0, 0):
+if ahead(E // 2, top + E - 5) != (16, 20, 24):
     sys.exit('FAIL: no console below the instrument panel')
 # mono: both eyes show the same
 diff = sum(ahead(x, y) != ahead(E + x, y) for y in range(top, top + E, 7) for x in range(0, E, 7))
@@ -152,18 +154,22 @@ if abs(shifts[0] - expect) > 2 or abs(shifts[1] + expect) > 2:
 # head turned right by 90 degrees: horizon in the middle, no panel
 ex, ey = eye_pixel(60, 170)
 panel = sum(right(x, y) == ahead(x, y) and ahead(x, y) not in (sky, ground, (0, 0, 0))
-            for y in range(top + E // 2 + 60, top + E, 5) for x in range(0, E, 5))
+            for y in range(py0, py1, 3) for x in range(90, E - 90, 3))
 if right(E // 2, top + 40) != sky or right(E // 2, top + E - 40) == sky or panel > 50:
     sys.exit(f'FAIL: head turned right: sky {right(E // 2, top + 40)}, panel pixels {panel}')
-# head up by 60 degrees: only sky
-if any(up(x, top + y) != sky for x in (10, E // 2, E - 10) for y in (10, E // 2, E - 10)):
-    sys.exit('FAIL: head up: not only sky')
+# Look through the windscreen bow and back at the ADF wing over the sill.
+if up(E // 2, top + 40) != sky or up(E // 2, top + E // 2) != sky:
+    sys.exit('FAIL: sky obstructed overhead')
+def coverage(view, colour):
+    return sum(view(x, top + y) == colour for x in range(0, E, 2) for y in range(0, E, 2))
+if coverage(up, (56, 67, 75)) < 200 or coverage(aft, (133, 142, 149)) < 300:
+    sys.exit('FAIL: missing canopy bow or aircraft wing')
 print(f'head straight: panel {same}/{total} pixels as the original; turned and raised head ok; '
       f'stereo: runway {best} pixels further right in the left eye (eyes 1 m apart); '
       f'with 64 mm the HUD is the same in both eyes, the panel shifted by {shifts[0]} / {shifts[1]} pixels')
 EOF2
 
-for run in ahead right up stereo cockpit; do
+for run in ahead aft right up stereo cockpit; do
   if ! diff <(grep -a 'ram hash\|\[hash\]' "$tmp/$run.log") <(grep -a 'ram hash\|\[hash\]' "$tmp/orig.log") >/dev/null; then
     echo "FAIL: --vr changed the game's memory ($run)" >&2
     exit 1

@@ -94,6 +94,7 @@ struct MovingObject {
 };
 
 struct Frame {
+  int player_model = 0;
   std::vector<MovingObject> objects;
   uint32_t phase = 0;
   Camera camera;

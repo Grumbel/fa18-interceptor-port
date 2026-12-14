@@ -1790,7 +1790,7 @@ public:
         vr.begin_eye(i);
         gls.begin(eye.width, eye.height);
         if (flight) gls.draw_scene_eye(new_frame, palette, eye);
-        if (screen) gls.draw_screen_eye(1, eye, vr_head.head_from_seat, scale, size, flight, console, distance);
+        if (screen) gls.draw_screen_eye(1, eye, vr_head.head_from_seat, scale, size, flight, console, distance, new_frame.player_model);
         if (hud) gls.draw_screen_eye(3, eye, vr_head.head_from_seat, scale, size, true, false);
         vr.end_eye(i);
       }
@@ -2954,6 +2954,7 @@ int main(int argc, char** argv) {
   host.new_renderer = renderer_new;
   host.new_max_fps = render_fps > 60 ? render_fps : 0;
   host.vr_on = vr;
+  if (vr) host.gls.set_airframes(mesh_viewer::load_models(machine.disk_read("F-18 Interceptor")));
   host.vr_options.stereo = !vr_mono;
   // Test aid: FA18_VR_SIM="yaw,pitch,roll[,fov[,size[,ipd]]]" (degrees; right, up,
   // clockwise; ipd in mm, 0: mono) draws --vr for a fixed head without a headset, both eyes

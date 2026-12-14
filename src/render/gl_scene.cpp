@@ -1,4 +1,5 @@
 #include "render/gl_scene.hpp"
+#include "render/cockpit.hpp"
 #include "render/ground_detail.hpp"
 
 #include "native/terrain.hpp"
@@ -446,6 +447,9 @@ StaticMesh static_mesh(const mesh_viewer::Lod& lod, Layer layer, bool distant) {
 
 struct GlScene::Impl {
   GroundDetail detail;
+  std::map<int, Cockpit> airframes;
+  Cockpit cockpit;
+  std::array<float, 3> panel_size{};
   GL gl{};
   GLint u_near = -1, u_km = -1, u_height_km = -1;
   bool haze = false;
@@ -706,7 +710,9 @@ bool GlScene::read_map_scenery(std::istream& in) {
 
 bool GlScene::has_model(int type) const { return p_->meshes.contains(type); }
 
-bool GlScene::needs_depth() const { return p_->haze || !p_->placements.empty() || !p_->meshes.empty(); }
+bool GlScene::needs_depth() const {
+  return !p_->airframes.empty() || p_->haze || !p_->placements.empty() || !p_->meshes.empty();
+}
 
 void GlScene::Impl::append_scenery(const Frame& frame, double x, double y, double z) {
   submitted_placements = 0;
@@ -1536,9 +1542,42 @@ void GlScene::set_image(int slot, const uint32_t* argb, int w, int h, bool blend
   p_->upload(slot, argb, w, h, blend);
 }
 
+void GlScene::set_airframes(const std::vector<mesh_viewer::Model>& models) {
+  p_->airframes.clear();
+  // The exterior models have no interior. Place the seat at the canopy
+  // apex and omit the painted glass, gear and projected ground shadow.
+  for (const auto& model : models) {
+    if (model.lods.empty()) continue;
+    const auto& lod = model.lods.front();
+    const bool twin = lod.mesh == 0x49d54;
+    if (!twin && lod.mesh != 0x4dcc0) continue;
+    const float unit = std::ldexp(256.f / float(kUnitsPerMetre), -lod.scale_shift);
+    const int seat_z = twin ? 216 : 176;
+    auto body = lod;
+    std::erase_if(body.prims, [](const auto& p) {
+      return p.ground_shadow || p.kind != mesh_viewer::Prim::Poly || p.colour == 3;
+    });
+    const auto mesh = static_mesh(body, Layer::Structure, false);
+    Cockpit shell;
+    for (const auto& b : mesh.batches) {
+      const unsigned grey = b.op.set == 13   ? 0x858e95
+                            : b.op.set == 10 ? 0x69757e
+                            : b.op.set == 8  ? 0x515e68
+                                             : 0x262d34;
+      auto& vertices = shell.paint[grey];
+      for (int i = 0; i < b.count; ++i) {
+        const auto& v = mesh.vertices[size_t(b.first + i)];
+        vertices.push_back({float(v.x / kUnitsPerMetre), float(v.y / kUnitsPerMetre) - 40 * unit,
+                            float(v.z / kUnitsPerMetre) - float(seat_z) * unit});
+      }
+    }
+    for (int type : model.types) p_->airframes[type] = shell;
+  }
+}
+
 void GlScene::draw_screen_eye(int slot, const EyeView& eye, const std::array<float, 9>& head_from_seat,
                               const std::array<float, 3>& scale, float size, bool blend, bool console,
-                              float distance) {
+                              float distance, int player_model) {
   Impl& s = *p_;
   if (slot < 0 || slot >= 4 || !s.tex[slot].id || eye.width <= 0 || eye.height <= 0) return;
   // The 320x200 screen in the directions the original's projection gives
@@ -1578,22 +1617,51 @@ void GlScene::draw_screen_eye(int slot, const EyeView& eye, const std::array<flo
   const float sy = float(eye.height) / (eye.tan_up - eye.tan_down) * (yt - yb) / float(s.tex[slot].h);
   s.gl.Viewport(0, 0, eye.width, eye.height);
   if (console) {
-    // what the panel stands on: black from its lower edge downwards
-    const float below = -60.f * ay;
-    float c[] = {xl, yb, 1, xr, yb, 1, xr, below, 1, xl, yb, 1, xr, below, 1, xl, below, 1};
-    for (int i = 0; i < 6; ++i) place(&c[i * 3]);
+    const float depth = near ? distance : .7f;
+    const std::array<float, 3> dimensions{xl * depth, yb * depth, depth};
+    if (s.panel_size != dimensions) {
+      s.panel_size = dimensions;
+      s.cockpit.build(dimensions[0], dimensions[1], depth);
+    }
     const float ident[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     const GL& gl = s.gl;
     gl.UseProgram(s.scene_prog);
-    gl.UniformMatrix3fv(s.u_m, 1, 0, ident);
     gl.Uniform3f(s.u_off, 0, 0, 0);
     gl.UniformMatrix3fv(s.u_clip, 1, 0, clip);
-    gl.Uniform4f(s.u_colour, 0, 0, 0, 1);
+    gl.Uniform1f(s.u_near, .015f);
+    gl.DepthMask(1);
+    gl.Enable(GL_DEPTH_TEST);
     gl.BindBuffer(GL_ARRAY_BUFFER, s.vbo);
-    gl.BufferData(GL_ARRAY_BUFFER, sizeof c, c, GL_STREAM_DRAW);
     gl.EnableVertexAttribArray(0);
     gl.VertexAttribPointer(0, 3, GL_FLOAT, 0, 0, nullptr);
-    gl.DrawArrays(GL_TRIANGLES, 0, 6);
+    // The closed exterior would cut through the seat. Depth-test each
+    // shell internally, with the cockpit lining covering the fuselage.
+    auto draw = [&](const Cockpit& mesh) {
+      gl.Clear(GL_DEPTH_BUFFER_BIT);
+      for (const auto& [colour, vertices] : mesh.paint) {
+        gl.Uniform4f(s.u_colour, float(colour >> 16) / 255.f, float((colour >> 8) & 255) / 255.f,
+                     float(colour & 255) / 255.f, 1);
+        gl.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(vertices.size() * sizeof(Cockpit::Point)), vertices.data(),
+                      GL_STREAM_DRAW);
+        gl.DrawArrays(GL_TRIANGLES, 0, GLsizei(vertices.size()));
+      }
+    };
+    float rotation[9];
+    for (int r = 0; r < 3; ++r)
+      for (int c = 0; c < 3; ++c)
+        rotation[3 * c + r] = near ? head_from_seat[size_t(3 * r + c)] : ident[3 * c + r];
+    gl.UniformMatrix3fv(s.u_m, 1, 0, rotation);
+    if (near) {
+      float offset[3]{};
+      for (int c = 0; c < 3; ++c)
+        for (int r = 0; r < 3; ++r) offset[c] -= rotation[3 * c + r] * eye.pos[size_t(r)];
+      gl.Uniform3f(s.u_off, offset[0], offset[1], offset[2]);
+    }
+    if (auto it = s.airframes.find(player_model); it != s.airframes.end()) draw(it->second);
+    draw(s.cockpit);
+    gl.DepthMask(0);
+    gl.Disable(GL_DEPTH_TEST);
+    gl.Uniform1f(s.u_near, 0);
   }
   s.image(slot, q, clip, sx, sy, blend);
 }

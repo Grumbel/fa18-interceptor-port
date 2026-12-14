@@ -933,7 +933,9 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
     // Match the newer snapshot's slots when suppressing captured geometry.
     out.phase = Ram{cur.image.ram}.w(0x5abd2) & 15;
     out.objects.clear();
+    out.player_model = 0;
     for (const auto& o : cur.objects) {
+      if (o.slot == cur.player) out.player_model = o.model;
       if (o.slot == cur.player && !cam.external && !view.spectator) continue;
       out.objects.push_back(object_pose(o, interpolate ? prev.objects : cur.objects, 1.0 - alpha));
     }
