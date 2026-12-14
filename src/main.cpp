@@ -1792,6 +1792,7 @@ public:
         if (flight) gls.draw_scene_eye(new_frame, palette, eye);
         if (screen) gls.draw_screen_eye(1, eye, vr_head.head_from_seat, scale, size, flight, console, distance, new_frame.player_model);
         if (hud) gls.draw_screen_eye(3, eye, vr_head.head_from_seat, scale, size, true, false);
+        if (flight) gls.draw_sun_glare(new_frame, {0, 0, eye.width, eye.height});
         vr.end_eye(i);
       }
       if (flight) {
@@ -1887,6 +1888,7 @@ public:
       SDL_SetWindowTitle(win, title);
       gls.begin(dw, dh);
       gls.draw_scene(frame, palette, area);
+      gls.draw_sun_glare(frame, area);
       SDL_GL_SwapWindow(win);
       if (!SDL_GL_GetSwapInterval()) {
         const double ms = 1000. * double(SDL_GetPerformanceCounter() - now) / double(freq);
@@ -1927,6 +1929,7 @@ public:
     gls.draw_scene(new_frame, palette, area);
     if (new_make_overlay(rows))
       gls.draw_image(1, new_overlay.data(), amiga::FB_W, amiga::FB_H, centre, true, false);
+    gls.draw_sun_glare(new_frame, area);
     new_draw_overlays();
     ++new_flight_presents;
     new_build_ticks += t1 - t0;

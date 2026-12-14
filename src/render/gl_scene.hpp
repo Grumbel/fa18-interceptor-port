@@ -57,6 +57,8 @@ class GlScene {
   // 3D view: `area` is what the scene may cover; frame.widen must be
   // area.w / (width of the 4:3 centre).  palette: 16 entries 0x00RRGGBB.
   void draw_scene(const Frame& f, const uint32_t* palette, const Rect& area);
+  // Apply after the cockpit and HUD, once per window or eye.
+  void draw_sun_glare(const Frame& f, const Rect& area);
   // A picture (top row first), stretched to `dst`.  ARGB as the machine's
   // frame buffer; with `blend` the alpha channel is used.
   void draw_image(int slot, const uint32_t* argb, int w, int h, const Rect& dst, bool blend,

@@ -69,6 +69,12 @@ foreground geometry occludes the glow. A flat eye image stretches near
 the edges under perspective projection. The solid angle remains constant
 as the head turns, measured by `tests/check_flight_view.sh`.
 
+Looking within 12 degrees of the sun progressively washes the view out
+to white. The whole picture, including the cockpit and HUD, turns white
+when the forward axis intersects the sun. Both VR eyes use the head
+direction so their brightness matches. Turning away restores the view
+immediately. Debug overlays remain readable.
+
 ### Ground detail
 
 The near-ground marks come from the original distance table at

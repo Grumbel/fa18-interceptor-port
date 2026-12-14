@@ -35,13 +35,15 @@ FA18_VR_SIM=0,0,0,90,640,0 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/ahea
 FA18_VR_SIM=135,-12,0,90,640,0 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/aft.ppm" "$adf" >"$tmp/aft.log" 2>&1
 FA18_VR_SIM=90,0,0,90,640,0 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/right.ppm" "$adf" >"$tmp/right.log" 2>&1
 FA18_VR_SIM=0,60,0,90,640,0 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/up.ppm" "$adf" >"$tmp/up.log" 2>&1
+# Face the sun in free1 at frame 4000.
+FA18_VR_SIM=107,51,0,90,640,64 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/sun.ppm" "$adf" >"$tmp/sun.log" 2>&1
 # eyes 1 m apart, so that the runway's disparity is a few pixels
 FA18_VR_SIM=0,0,0,90,640,1000 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/stereo.ppm" "$adf" >"$tmp/stereo.log" 2>&1
 # a real eye distance for the cockpit
 FA18_VR_SIM=0,0,0,90,640,64 "$bin" --vr "${args[@]}" --screenshot 4000 "$tmp/cockpit.ppm" "$adf" >"$tmp/cockpit.log" 2>&1
 "$bin" --renderer original "${args[@]}" --screenshot 4000 "$tmp/orig.ppm" "$adf" >"$tmp/orig.log" 2>&1
 
-python3 - "$tmp/orig.ppm" "$tmp/ahead.ppm" "$tmp/right.ppm" "$tmp/up.ppm" "$tmp/stereo.ppm" "$tmp/cockpit.ppm" "$tmp/aft.ppm" <<'EOF2'
+python3 - "$tmp/orig.ppm" "$tmp/ahead.ppm" "$tmp/right.ppm" "$tmp/up.ppm" "$tmp/stereo.ppm" "$tmp/cockpit.ppm" "$tmp/aft.ppm" "$tmp/sun.ppm" <<'EOF2'
 import sys
 
 def ppm(path):
@@ -62,6 +64,9 @@ _, _, aft = ppm(sys.argv[7])
 E = 640                      # an eye's picture, 90 degrees wide and high
 assert w == 2 * E and h >= E, f'window is {w}x{h}'
 top = (h - E) // 2
+# Both eyes must be completely white, excluding the mirror's letterbox.
+sun = open(sys.argv[8], 'rb').read().split(b'\n', 3)[3]
+assert sun[top*w*3:(top+E)*w*3] == bytes([255]) * (E*w*3)
 
 def eye_pixel(x, y):
     """Centre of the original's pixel (x, y) in an eye that looks straight ahead."""

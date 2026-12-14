@@ -487,7 +487,8 @@ struct GlScene::Impl {
     GLuint id = 0;
     int w = 0, h = 0;
   };
-  Tex tex[4];
+  static constexpr int glare_slot = 4;
+  Tex tex[glare_slot + 1];
   int win_w = 0, win_h = 0;
   struct WaterTri {
     double x[3], z[3];
@@ -1553,10 +1554,25 @@ void GlScene::Impl::image(int slot, const float* quad, const float* clip, float 
   gl.DisableVertexAttribArray(1);
 }
 
+void GlScene::draw_sun_glare(const Frame& f, const Rect& area) {
+  // Use the head's forward axis before either eye's projection. The
+  // angular separation from $43306 is independent of zoom and IPD.
+  const auto& m = f.camera.rot;
+  const double alignment = (-4.0 * m[6] + 7.0 * m[7] - 4.0 * m[8]) / 9.0;
+  constexpr double rad = std::numbers::pi / 180.0;
+  if (alignment <= std::cos(12 * rad)) return;
+  const double angle = std::acos(std::min(1.0, alignment)) / rad;
+  // Full white inside the solar limb, easing out to clear at 12 degrees.
+  const double t = std::clamp((12.0 - angle) / (12.0 - 2.6), 0.0, 1.0);
+  const auto alpha = uint32_t(std::lround(255 * t * t * (3 - 2 * t)));
+  const uint32_t white = (alpha << 24) | 0xffffffu;
+  draw_image(Impl::glare_slot, &white, 1, 1, area, true, true);
+}
+
 void GlScene::draw_image(int slot, const uint32_t* argb, int w, int h, const Rect& dst, bool blend,
                          bool smooth) {
   Impl& s = *p_;
-  if (slot < 0 || slot >= 4 || w <= 0 || h <= 0 || dst.w <= 0 || dst.h <= 0) return;
+  if (slot < 0 || slot > Impl::glare_slot || w <= 0 || h <= 0 || dst.w <= 0 || dst.h <= 0) return;
   s.upload(slot, argb, w, h, blend);
   const float x0 = 2.f * float(dst.x) / float(s.win_w) - 1.f;
   const float x1 = 2.f * float(dst.x + dst.w) / float(s.win_w) - 1.f;
@@ -1571,7 +1587,7 @@ void GlScene::draw_image(int slot, const uint32_t* argb, int w, int h, const Rec
 }
 
 void GlScene::set_image(int slot, const uint32_t* argb, int w, int h, bool blend) {
-  if (slot < 0 || slot >= 4 || w <= 0 || h <= 0) return;
+  if (slot < 0 || slot >= Impl::glare_slot || w <= 0 || h <= 0) return;
   p_->upload(slot, argb, w, h, blend);
 }
 
@@ -1612,7 +1628,7 @@ void GlScene::draw_screen_eye(int slot, const EyeView& eye, const std::array<flo
                               const std::array<float, 3>& scale, float size, bool blend, bool console,
                               float distance, int player_model) {
   Impl& s = *p_;
-  if (slot < 0 || slot >= 4 || !s.tex[slot].id || eye.width <= 0 || eye.height <= 0) return;
+  if (slot < 0 || slot >= Impl::glare_slot || !s.tex[slot].id || eye.width <= 0 || eye.height <= 0) return;
   // The 320x200 screen in the directions the original's projection gives
   // its pixels: columns 0..320 are x/z = 1..-1 and rows 0..200 are
   // (1 - 0.105) / 0.9 .. (-1 - 0.105) / 0.9 of y/z in the scaled view space.

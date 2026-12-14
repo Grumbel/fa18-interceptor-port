@@ -26,6 +26,7 @@ bool draw(render::GlScene& scene, const terrain::Terrain& terrain, const render:
   };
   scene.begin(width, height);
   scene.draw_scene(frame, palette, {0, 0, width, height});
+  scene.draw_sun_glare(frame, {0, 0, width, height});
   std::vector<uint8_t> rgb;
   if (!scene.read_window(rgb, width, height)) return false;
   std::ofstream file(path, std::ios::binary);

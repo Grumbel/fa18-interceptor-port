@@ -58,14 +58,16 @@ sed '/^detail$/,$d' "$tmp/map" >"$tmp/no-detail"
 echo end >>"$tmp/no-detail"
 "$build/fa18-view" "$tmp/water" "$tmp/flight" 4000 "$tmp/smooth.ppm" "$tmp/no-detail" --chase \
   2>"$tmp/smooth.log"
-# Face the sun from two different positions. Its sky direction is fixed.
+# Sample the sun outside the glare cone from two positions, then turn toward it.
 cat >"$tmp/sun" <<'EOF'
 fa18-flight 1
-1 273926156 100000 279254192 -4090 10800 0 17
-2 273526156 300000 279454192 -4090 10800 0 17
+1 273926156 100000 279254192 -5130 10800 0 17
+2 273526156 300000 279454192 -5130 10800 0 17
 3 273526156 300000 279454192 -4090 6000 0 17
+4 273526156 300000 279454192 -4650 10800 0 17
+5 273526156 300000 279454192 -4090 10800 0 17
 EOF
-for time in 1 2 3; do
+for time in 1 2 3 4 5; do
   "$build/fa18-view" "$tmp/water" "$tmp/sun" "$time" "$tmp/sun$time.ppm" 2>"$tmp/sun$time.log"
 done
 # Move an aircraft across a fixed camera, then remove it for comparison.
@@ -207,8 +209,14 @@ area = solar_area(solar)
 assert 0.006 < area < 0.0066, area
 assert abs(solar_area(view('sun3')) / area - 1) < 0.02
 # Bright centre, darker limb and a halo outside the sphere.
-row = 3 * (322*1280 + 638)
+row = 3 * (470*1280 + 638)
 assert solar[row+1] > solar[row+3*26+1] > solar[row+3*34+1] > sky[1]
+# The entire picture washes out, including corners far from the halo.
+partial = view('sun4')
+for i in (0, 1279, 719*1280, 720*1280-1):
+    assert solar[3*i:3*i+3] == sky
+    assert 155 < partial[3*i] < 180
+assert view('sun5') == bytes([255]) * len(solar)
 empty = view('plane4')
 for i, (left, right) in enumerate([(300, 500), (550, 730), (780, 980)], 1):
     image = view(f'plane{i}')
