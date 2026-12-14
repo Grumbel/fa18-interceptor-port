@@ -5,6 +5,7 @@
 02112c
 02126e  # observed return from the $2fc14 scene routine
 0256d2  # analog input interception before reading record+40/+41/+42
+025edc  # player throttle lever before the engine spool
 02fc14
 031e4a
 032dda

@@ -48,6 +48,7 @@ namespace {
 //   key <SDL key name> [down|up|tap]   joy <subset of "udlrf">
 //   mouse <dx> <dy>   lmb|rmb <0|1>   shot <file.ppm>   quit
 //   poke <hexaddr> <hexvalue> [b|w|l]   (force a game variable)
+//   throttle <0..120>|ab|off            (requested throttle lever)
 //   stats on|off   (statistics overlay; "shot" then also writes FILE.stats.ppm)
 //   blitter on|off   (suppress original Amiga blitter destination writes)
 //   scanout on|off   (hide original Amiga pixels without changing game RAM)
@@ -197,7 +198,7 @@ public:
   // Gamepad: previous button mask for edge detection; held rawkeys for release.
   uint32_t pad_prev_btns = 0;
   int pad_prev_hat = -1;      // RB look: last right-stick direction (-1 none, 8 neutral)
-  int pad_throttle_cd = 0;    // frames until next throttle step
+  float pad_throttle_axis = 0;  // right-stick Y, SDL sign: −1 up .. +1 down
   FrontendHotkeys debug_hotkeys;
   bool blitter_hotkey_held = false;
   GraphicsToggle graphics_toggle;
@@ -433,8 +434,27 @@ public:
     // Joystick (port 2) + expanded gamepad → keyboard shortcuts.
     // The original only supports a digital stick (JOY1DAT) — no analog pots.
     bool up = sjoy[0], down = sjoy[1], left = sjoy[2], right = sjoy[3], fire = sjoy[4];
+    pad_throttle_axis = 0;
     if (pad) poll_gamepad(up, down, left, right, fire);
+    update_throttle_stick(pad_throttle_axis);
     machine->joy_state(up, down, left, right, fire);
+  }
+
+  // Right-stick Y writes the requested throttle. The engine byte follows it.
+  void update_throttle_stick(float stick_y) {
+    const bool flight = machine->r8(0x5aa8d) != 0;
+    const int actual = int8_t(machine->r8(0x5b4a7));
+    const bool ab = (machine->r16(0x5b47e) & 8) != 0;
+    throttle::integrate(machine->throttle, stick_y, actual, ab, flight);
+  }
+
+  bool hud_wanted() const {
+    const bool flight = machine->r8(0x5aa8d) != 0;
+    return stats_on || fps_on || !machine->original_blitter_writes() ||
+           !machine->original_bitplane_scanout() ||
+           machine->hidden_scanout_region() != amiga::ScanoutRegion::None ||
+           throttle::bar_visible(machine->throttle, flight, int8_t(machine->r8(0x5ab68)),
+                                 machine->r8(0x5b4e1));
   }
 
   // Inject a one-frame key tap (down now, up next frame via pending_up).
@@ -585,13 +605,9 @@ public:
       pad_prev_hat = -1;
     }
 
-    // Right-stick Y: throttle. Repeat while deflected. Up increases.
-    constexpr int dead = 16000;
-    if (pad_throttle_cd > 0) --pad_throttle_cd;
-    if (!rb && pad_throttle_cd == 0) {
-      if (ry < -dead) { pad_tap(0x0C); pad_throttle_cd = 8; }       // =
-      else if (ry > dead) { pad_tap(0x0B); pad_throttle_cd = 8; }   // -
-    }
+    // Right-stick Y: requested throttle. Up increases. RB uses this stick
+    // to look around, so it does not move the lever.
+    if (!rb) pad_throttle_axis = float(ry) / 32767.f;
 
     // Rudder: right-stick X, unless RB is using that stick to look,
     // plus the triggers. Opposite inputs cancel.
@@ -607,6 +623,7 @@ public:
     pad_set_held(0x39, rudder > 0);  // period = rudder right
 
     // RB + left-stick Y: zoom. Up zooms in (]), down zooms out ([).
+    constexpr int dead = 16000;
     pad_set_held(0x1A, rb && ly > dead);   // [
     pad_set_held(0x1B, rb && ly < -dead);  // ]
   }
@@ -1411,10 +1428,7 @@ public:
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
     SDL_RenderClear(ren);
     SDL_RenderCopy(ren, tex, nullptr, nullptr);
-    if (stats_on || fps_on || !machine->original_blitter_writes() ||
-        !machine->original_bitplane_scanout() ||
-        machine->hidden_scanout_region() != amiga::ScanoutRegion::None)
-      draw_stats(logical_w);
+    if (hud_wanted()) draw_stats(logical_w);
     SDL_RenderPresent(ren);
     report_presentation();
   }
@@ -1449,9 +1463,7 @@ public:
     }
     int dw = 0, dh = 0;
     SDL_GL_GetDrawableSize(win, &dw, &dh);
-    const bool show_hud = stats_on || fps_on || !machine->original_blitter_writes() ||
-                          !machine->original_bitplane_scanout() ||
-                          machine->hidden_scanout_region() != amiga::ScanoutRegion::None;
+    const bool show_hud = hud_wanted();
     const bool pause_visible = remaster::pause_screen_active();
     if (pause_visible) prepare_pause_ui();
     const uint8_t* new_hud = nullptr;
@@ -1561,9 +1573,7 @@ public:
     if (!direct_gl || !glr::ready()) return false;
     int dw = 0, dh = 0;
     SDL_GL_GetDrawableSize(win, &dw, &dh);
-    const bool show_hud = stats_on || fps_on || !machine->original_blitter_writes() ||
-                          !machine->original_bitplane_scanout() ||
-                          machine->hidden_scanout_region() != amiga::ScanoutRegion::None;
+    const bool show_hud = hud_wanted();
     if (show_hud && hud_frame != frame_no) {
       prepare_hud();
       hud_rgba.resize(stats_buf.size() * 4);
@@ -1680,7 +1690,7 @@ public:
   void new_draw_overlays() {
     int dw = 0, dh = 0;
     SDL_GL_GetDrawableSize(win, &dw, &dh);
-    const bool show_hud = stats_on || fps_on;
+    const bool show_hud = hud_wanted();
     if (!show_hud) return;
     if (hud_frame != frame_no) {
       prepare_hud();
@@ -2252,6 +2262,21 @@ public:
         fast = !e.args.empty() && e.args[0] == "on";
       } else if (e.cmd == "detail") {  // detail full | detail normal
         machine->full_detail = !e.args.empty() && e.args[0] == "full";
+      } else if (e.cmd == "throttle" && !e.args.empty()) {
+        // throttle <0..120>|ab|off — set the requested lever directly
+        auto& s = machine->throttle;
+        if (e.args[0] == "off") {
+          s.script_hold = false;
+        } else {
+          s.value = e.args[0] == "ab" ? float(throttle::kAfterburner)
+                                      : float(std::atof(e.args[0].c_str()));
+          s.value = std::clamp(s.value, 0.f, float(throttle::kAfterburner));
+          if (s.value > float(throttle::kMilitary) && s.value < float(throttle::kAfterburner))
+            s.value = float(throttle::kMilitary);
+          s.live = true;
+          s.script_hold = true;
+          s.show = 90;
+        }
       } else if (e.cmd == "analog") {  // analog <x> <y> | analog off  (needs --analog)
         if (e.args.size() >= 2) {
           machine->analog_x = float(std::atof(e.args[0].c_str()));
@@ -2317,25 +2342,37 @@ public:
       lines.insert(lines.begin(), stats_overlay::Line{
           "AMIGA MASK: " + std::string(name) + " (Ctrl+Alt+B)", 0xFFFFAA60u});
     }
-    if (lines.empty() && !fps_on) return;
-    const int lh = font6x10::H, pad = 4;
-    size_t cols = 0;
-    for (const auto& l : lines) cols = std::max(cols, l.text.size());
-    char fps_label[64] = {};
-    if (fps_on) {
-      std::snprintf(fps_label, sizeof(fps_label), "FPS: %.1f", observed_fps);
-      cols = std::max(cols, std::strlen(fps_label));
+    const bool flight = machine->r8(0x5aa8d) != 0;
+    const bool bar = throttle::bar_visible(machine->throttle, flight,
+                                           int8_t(machine->r8(0x5ab68)),
+                                           machine->r8(0x5b4e1));
+    if (lines.empty() && !fps_on && !bar) return;
+    if (!lines.empty() || fps_on) {
+      const int lh = font6x10::H, pad = 4;
+      size_t cols = 0;
+      for (const auto& l : lines) cols = std::max(cols, l.text.size());
+      char fps_label[64] = {};
+      if (fps_on) {
+        std::snprintf(fps_label, sizeof(fps_label), "FPS: %.1f", observed_fps);
+        cols = std::max(cols, std::strlen(fps_label));
+      }
+      const int pw = std::min(STATS_W, int(cols) * font6x10::W + 2 * pad);
+      const int ph = std::min(STATS_H, int(lines.size() + int(fps_on)) * lh + 2 * pad);
+      for (int y = 0; y < ph; ++y)
+        for (int x = 0; x < pw; ++x) stats_buf[size_t(y) * STATS_W + size_t(x)] = 0xA0000000u;
+      int y = pad;
+      for (const auto& l : lines) {
+        draw_text(stats_buf, STATS_W, STATS_H, pad, y, l.text, 1, l.color);
+        y += lh;
+      }
+      if (fps_on) draw_text(stats_buf, STATS_W, STATS_H, pad, y, fps_label, 1, 0xFF60FF60u);
     }
-    const int pw = std::min(STATS_W, int(cols) * font6x10::W + 2 * pad);
-    const int ph = std::min(STATS_H, int(lines.size() + int(fps_on)) * lh + 2 * pad);
-    for (int y = 0; y < ph; ++y)
-      for (int x = 0; x < pw; ++x) stats_buf[size_t(y) * STATS_W + size_t(x)] = 0xA0000000u;
-    int y = pad;
-    for (const auto& l : lines) {
-      draw_text(stats_buf, STATS_W, STATS_H, pad, y, l.text, 1, l.color);
-      y += lh;
+    if (bar) {
+      const auto shown = throttle::readout(machine->throttle, int8_t(machine->r8(0x5ab68)),
+                                           int8_t(machine->r8(0x5b4a7)),
+                                           (machine->r16(0x5b47e) & 8) != 0);
+      throttle::paint_bar(stats_buf, STATS_W, STATS_H, 3, shown);
     }
-    if (fps_on) draw_text(stats_buf, STATS_W, STATS_H, pad, y, fps_label, 1, 0xFF60FF60u);
   }
 
   void draw_stats(int /*logical_w*/) {
@@ -2501,7 +2538,7 @@ void usage() {
           "      F12 grab/release mouse (port 1), F11 fullscreen,\n"
           "      Pause fast-forward.  Game controller (see README):\n"
           "      left stick fly, A fire, X weapon, Y target, B radar,\n"
-          "      D-pad brake/gear/hook/ECM, right stick throttle/rudder,\n"
+          "      D-pad brake/gear/hook/ECM, right stick throttle lever/rudder,\n"
           "      LT/RT rudder, Back map, Start debug menu, hold RB to shift.\n"
           "      Keyboard: cursor fly, F1-F10/=/- throttle, SPACE fire,\n"
           "      RETURN weapon, numpad views (full list in the manual).\n");

@@ -5,6 +5,7 @@
 
 #include "m68k/cpu.hpp"
 #include "recomp/recomp.hpp"
+#include "throttle_stick.hpp"
 #include "amiga/adf.hpp"
 #include "amiga/blitter_write_gate.hpp"
 #include "amiga/regs_probe.hpp"
@@ -262,6 +263,9 @@ public:
   bool text_pace = false;
   bool analog_active = false;
   float analog_x = 0.0f, analog_y = 0.0f;
+  // Right-stick throttle lever. The engine hook in controls.cpp spools
+  // record +43 toward this request while live is set.
+  throttle::Lever throttle;
 
   // ---- bus ----------------------------------------------------------------
   uint8_t io_read8(uint32_t addr) override;

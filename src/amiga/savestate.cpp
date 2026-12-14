@@ -224,6 +224,7 @@ bool Machine::load_state_now(const std::string& path) {
   hle_->ser(s);
   audio_buf_.clear();
   remaster::reset();
+  throttle = {};
   state_msg_ = s.ok ? "state loaded" : "state loaded (file damaged?)";
   return s.ok;
 }

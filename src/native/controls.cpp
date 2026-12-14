@@ -13,6 +13,7 @@
 #include <cmath>
 #include "native/controls.hpp"
 #include "native/globals.hpp"
+#include "throttle_stick.hpp"
 #include "native/orig.hpp"
 #include "native/vars.hpp"
 
@@ -47,6 +48,31 @@ void install_control_hooks(amiga::Machine& m) {
   m.add_pc_hook(0x256d2, [] {
     if (int16_t(w_5acac) == 0 && (w_5abc4 & 0x40))
       apply_analog_stick(cpu().a[0]);
+  });
+  // $25edc is the per-aircraft engine update. For the player, drive the
+  // spool mode from the stick's requested lever. The engine byte at +43
+  // still catches up on its own; this only chooses the direction.
+  m.add_pc_hook(0x25edc, [] {
+    throttle::Lever& s = mach().throttle;
+    if (!s.live || int16_t(w_5acac) != 0) return;
+    constexpr uint32_t rec = 0x5b47c;
+    const int actual = int8_t(rd8(rec + 43));
+    const int target = throttle::target_of(s);
+    const bool ab = (rd16(rec + 2) & 8) != 0;
+    if (!throttle::commanding(s) && throttle::arrived(actual, target, ab)) {
+      wr8(rec + 101, rd8(rec + 101) & 0xFC);
+      wr8(0x5ab68, 0);
+      s.live = false;
+      return;
+    }
+    const int nibble = rd8(rec + 57);
+    const int mode = throttle::spool_mode(actual, target, nibble, ab);
+    wr8(rec + 101, (rd8(rec + 101) & 0xFC) | uint8_t(mode));
+    // 0xFF is the idle marker (target 0). 121 is only the afterburner
+    // detent: a plain full setting stays 120, so arriving there takes the
+    // military path and does not light the burner.
+    const int shown = target <= 0 ? 0xFF : target;
+    wr8(0x5ab68, uint8_t(shown));
   });
 }
 
