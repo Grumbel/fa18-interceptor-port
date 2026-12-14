@@ -41,6 +41,12 @@ int main() {
 
   assert(!arrived(120, kAfterburner, false));
   assert(arrived(120, kAfterburner, true));
+  assert(!arrived(120, kMilitary, true));  // burner still lit at military
+  assert(arrived(120, kMilitary, false));
+  assert(clear_afterburner_in_place(120, kMilitary, true));
+  assert(!clear_afterburner_in_place(120, kAfterburner, true));
+  assert(!clear_afterburner_in_place(120, 96, true));  // already spooling down
+  assert(!clear_afterburner_in_place(120, kMilitary, false));
   assert(arrived(0, 0, false));
   assert(!arrived(-4, 0, false));
   assert(arrived(-16, -16, false));
@@ -106,6 +112,20 @@ int main() {
   assert(!s.in_reverse);
   // Release, then a new full-down, sweeps into reverse.
   integrate(s, 0.f, 0, false, true);
+  integrate(s, 1.f, 0, false, true);
+  assert(s.in_reverse);
+  assert(target_of(s) < 0);
+  // Engine already at idle, lever retired: the next full-down is still
+  // the extra press.
+  s = {};
+  integrate(s, 1.f, 0, false, true);
+  assert(s.in_reverse);
+  assert(target_of(s) < 0);
+  s = {};
+  for (int i = 0; i < 40; ++i) integrate(s, 1.f, 80, false, true);
+  assert(target_of(s) == 0 && !s.in_reverse);
+  integrate(s, 0.f, 0, false, true);
+  s.live = false;
   integrate(s, 1.f, 0, false, true);
   assert(s.in_reverse);
   assert(target_of(s) < 0);

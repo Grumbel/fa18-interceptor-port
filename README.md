@@ -163,7 +163,7 @@ game's Backspace key and ECM is **J** (plain **E** is eject).
 | X / Y / B | Next weapon / next target / radar range |
 | Back / Start | Map / debug menu |
 | LS click / RS click | Chaff / flare |
-| Right stick Y | Throttle (up increases). One stick-down from afterburner returns to military power and holds it until the stick comes back; the next stick-down reduces throttle. Full down reaches idle; release, then full down again, sweeps into reverse |
+| Right stick Y | Throttle (up increases). One stick-down from afterburner clears the burner and holds military power until the stick comes back; the next stick-down reduces throttle. Full down reaches idle; release, then full down again, sweeps into reverse |
 | Right stick X, LT / RT | Rudder |
 | **RB + Start** | Eject |
 | **RB + right stick** | Look around (keypad views) |

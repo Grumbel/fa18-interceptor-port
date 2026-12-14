@@ -11,9 +11,13 @@
 // tells the engine which way to spool. Holding the stick at the top for a
 // moment asks for afterburner (121), the same second step as F10 twice.
 // The first stick-down leaves military power and holds it until that press
-// ends; the next stick-down changes the throttle. Full down stops at idle.
-// Reverse (−32, the '-' key held past the idle latch) starts only on a new
-// full-down after the stick has come back up.
+// ends; the next stick-down changes the throttle. Parking there does not
+// spool down, and the engine only clears the afterburner flag on a downward
+// spool (a second F10 does not cancel it either). The stick clears that
+// flag itself. Full down stops at idle.
+// Reverse (−32, the '-' key held past the idle latch) starts on a new
+// full-down after the stick has come back up, including when the engine is
+// already at idle and the lever has been retired.
 #pragma once
 
 #include <algorithm>
@@ -90,8 +94,19 @@ inline int spool_mode(int actual, int target, int nibble, bool afterburner_lit) 
   return mode;
 }
 
+// True when the burner is lit and this lever is not asking for it, but the
+// spool mode would not be "down". The engine then leaves the flag set.
+// Caller clears the flag without stepping the engine byte.
+inline bool clear_afterburner_in_place(int actual, int target, bool afterburner_lit) {
+  if (!afterburner_lit || target >= kAfterburner) return false;
+  return mode_bits(actual, target) != 2;
+}
+
 inline bool arrived(int actual, int target, bool afterburner_lit) {
   if (target >= kAfterburner) return afterburner_lit && actual >= kMilitary;
+  // Still waiting for the flag to drop. A centred stick must not retire
+  // the lever and leave the burner running.
+  if (afterburner_lit) return false;
   if (target < 0) return std::abs(actual - target) <= 2;
   if (target <= 0) return actual == 0;
   return actual == target;
@@ -152,6 +167,11 @@ inline void integrate(Lever& s, float stick_y, int actual, bool afterburner_lit,
     s.live = true;
     s.rev_ready = false;
     s.idle_hold = false;
+    // Once the engine is at idle the lever is retired, so the "released
+    // and ready" flag does not survive. A new full-down from that idle
+    // is the extra press. A sweep that started above idle is not: the
+    // engine was still above 0 on the frame the stick went down.
+    if (!s.in_reverse && actual == 0 && down_edge) s.in_reverse = true;
   }
   s.stick_held = true;
   s.show = 75;

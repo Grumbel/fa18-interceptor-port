@@ -58,7 +58,18 @@ void install_control_hooks(amiga::Machine& m) {
     constexpr uint32_t rec = 0x5b47c;
     const int actual = int8_t(rd8(rec + 43));
     const int target = throttle::target_of(s);
-    const bool ab = (rd16(rec + 2) & 8) != 0;
+    bool ab = (rd16(rec + 2) & 8) != 0;
+    if (throttle::clear_afterburner_in_place(actual, target, ab)) {
+      // Same cue as the engine's downward-spool extinguish, without the
+      // one-count drop of the throttle byte. The 0x2000 prime stays, so
+      // the next afterburner request lights it again.
+      wr16(rec + 2, rd16(rec + 2) & ~uint16_t(8));
+      if (int16_t(w_5abd4) == 0) {
+        b_5ab36 = 2;
+        b_5aba8 = uint8_t(-4);
+      }
+      ab = false;
+    }
     if (!throttle::commanding(s) && throttle::arrived(actual, target, ab)) {
       wr8(rec + 101, rd8(rec + 101) & 0xFC);
       wr8(0x5ab68, 0);
