@@ -981,7 +981,14 @@ void GlScene::draw_scene_eye(const Frame& f, const uint32_t* palette, const EyeV
   s.scene(f, palette, t);
 }
 
-void GlScene::Impl::expand_lines(const Target& target, const float cam[9], double width) {
+// Keep the original stroke through 100 m, then project its width
+// with perspective. Unscaled captures have zero depth and stay full size.
+static double line_width_px(double near_width, double depth_metres) {
+  constexpr double full_width_metres = 100.0;
+  return std::max(1.0, near_width * full_width_metres / std::max(full_width_metres, depth_metres));
+}
+
+void GlScene::Impl::expand_lines(const Target& target, const float cam[9], double near_width) {
   // Expand mesh lines before the depth pass. GL implementations may
   // clamp line width to one pixel. Use the same physical stroke as the
   // captured lines, with the actual eye projection for canted VR views.
@@ -1031,6 +1038,7 @@ void GlScene::Impl::expand_lines(const Target& target, const float cam[9], doubl
         dy /= len;
       }
       auto corner = [&](V3 p, double depth, int end, int side) {
+        const double width = line_width_px(near_width, depth / (kUnitsPerMetre * target.depth_scale));
         const double u = (end * dx - side * dy) * width * depth / (det * target.w);
         const double v = (end * dy + side * dx) * width * depth / (det * target.h);
         push(p.x + u * rx.x + v * ry.x, p.y + u * rx.y + v * ry.y, p.z + u * rx.z + v * ry.z);
@@ -1096,7 +1104,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
   // Lines are one low-res pixel wide in the original; at the window's
   // resolution a narrower stroke keeps their weight without the steps.
   const double row_px = target.vh / (200.0 * heighten);
-  const double stroke = std::max(1.25, 0.6 * row_px) / row_px;  // in rows
+  const double near_width = std::max(1.25, 0.6 * row_px);
   auto line = [&](V3 a, V3 b, double unit) {
     const double zmin = 1e-4 * std::max({std::fabs(a.z), std::fabs(b.z), 1e-6});
     if (a.z < zmin && b.z < zmin) return;
@@ -1107,7 +1115,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
     }
     const double ax = -a.x / a.z - half, ay = 0.105 + 0.9 * a.y / a.z;
     const double bx = -b.x / b.z - half, by = 0.105 + 0.9 * b.y / b.z;
-    // direction in window pixels, so the stroke is equally wide everywhere
+    // Normalize in window pixels to keep width independent of orientation.
     double dx = (bx - ax) * target.vw, dy = (by - ay) * target.vh;
     const double len = std::hypot(dx, dy);
     if (len < 1e-6) {
@@ -1117,13 +1125,17 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
       dx /= len;
       dy /= len;
     }
-    const double w = 0.5 * stroke * row_px;  // half width in window pixels
-    const double ex = dx * w * 2 / target.vw, ey = dy * w * 2 / target.vh;      // along
-    const double nx = -dy * w * 2 / target.vw, ny = dx * w * 2 / target.vh;     // across
-    const double q[4][2] = {{ax - ex - nx, ay - ey - ny}, {ax - ex + nx, ay - ey + ny},
-                            {bx + ex + nx, by + ey + ny}, {bx + ex - nx, by + ey - ny}};
-    for (int i : {0, 1, 2, 0, 2, 3})
-      clip_point(q[i][0], q[i][1], (i < 2 ? a.z : b.z) * unit);
+    auto corner = [&](double x, double y, double depth, int end, int side) {
+      const double width = line_width_px(near_width, depth / (kUnitsPerMetre * f.camera.scale[2]));
+      clip_point(x + (end * dx - side * dy) * width / target.vw,
+                 y + (end * dy + side * dx) * width / target.vh, depth);
+    };
+    corner(ax, ay, a.z * unit, -1, -1);
+    corner(ax, ay, a.z * unit, -1, 1);
+    corner(bx, by, b.z * unit, 1, 1);
+    corner(ax, ay, a.z * unit, -1, -1);
+    corner(bx, by, b.z * unit, 1, 1);
+    corner(bx, by, b.z * unit, 1, -1);
   };
 
   std::vector<V3> v;
@@ -1282,7 +1294,7 @@ void GlScene::Impl::scene(const Frame& f, const uint32_t* palette, const Target&
       if (r == 1) k /= float(heighten);
       cam[c * 3 + r] = f.camera.rot[size_t(r * 3 + c)] * k;  // column-major for GL
     }
-  expand_lines(target, cam, stroke * row_px);
+  expand_lines(target, cam, near_width);
   if (audit) {
     std::fprintf(stderr, "scene-audit frame=%llu placements=%zu water_triangles=%d "
                  "captured=%zu replaced=%zu retained=%zu unscaled=%zu moving=%zu tags=",
