@@ -15,13 +15,15 @@
 // when it starts, so it never crosses a detent on its own:
 //   up,   below 100%      raise, stopping at 100%
 //   up,   at 100%         afterburner (121)
+//   up,   in afterburner  back to 100%
 //   up,   in reverse      raise, stopping at idle
-//   down, in afterburner  drop to 100% and hold it
+//   down, in afterburner  leave afterburner and lower, stopping at idle
 //   down, above idle      lower, stopping at idle
 //   down, at idle         reverse, down to −32
-// Afterburner on/off and entering reverse need the press to hold past
+// Toggling afterburner and entering reverse need the press to hold past
 // kActionOn for kConfirm frames, so a spring-back bounce through centre
-// does not count. The engine only clears the burner flag on a downward
+// does not count. A down press leaves afterburner once it has been out of
+// the dead zone for kConfirm frames, for the same reason. The engine only clears the burner flag on a downward
 // spool (a second F10 does not either), so the hook clears it itself.
 #pragma once
 
@@ -46,9 +48,9 @@ enum class Press : uint8_t {
   None,
   Raise,        // up, clamp at 100%
   ArmBurner,    // up from 100%: afterburner once confirmed
-  HoldBurner,   // up while in afterburner: nothing
+  DisarmBurner, // up from afterburner: 100% once confirmed
   RaiseToIdle,  // up from reverse, clamp at 0
-  DropBurner,   // down from afterburner: 100% once confirmed, then nothing
+  DropBurner,   // down from afterburner: leave it after kConfirm frames, then lower
   Lower,        // down, clamp at 0
   EnterReverse, // down from idle: reverse once confirmed
   LowerReverse, // down in reverse, clamp at −32
@@ -63,6 +65,7 @@ struct Lever {
   int dir = 0;             // current press: −1 up, +1 down, 0 none
   Press press = Press::None;
   int confirm = 0;         // frames this press spent past kActionOn
+  int frames = 0;          // frames of this press outside the dead zone
 };
 
 inline bool commanding(const Lever& s) { return s.stick_held || s.script_hold; }
@@ -130,7 +133,7 @@ inline bool arrived(int actual, int target, bool afterburner_lit) {
 
 inline Press classify(const Lever& s, int dir) {
   if (dir < 0) {
-    if (s.value > float(kMilitary) + 0.5f) return Press::HoldBurner;
+    if (s.value > float(kMilitary) + 0.5f) return Press::DisarmBurner;
     if (s.value >= float(kMilitary) - kSnap) return Press::ArmBurner;
     if (target_of(s) < 0) return Press::RaiseToIdle;
     return Press::Raise;
@@ -154,6 +157,7 @@ inline void integrate(Lever& s, float stick_y, int actual, bool afterburner_lit,
     s.dir = 0;
     s.press = Press::None;
     s.confirm = 0;
+    s.frames = 0;
     return;
   }
   const float mag = std::fabs(stick_y);
@@ -161,6 +165,7 @@ inline void integrate(Lever& s, float stick_y, int actual, bool afterburner_lit,
     s.dir = 0;
     s.press = Press::None;
     s.confirm = 0;
+    s.frames = 0;
     s.stick_held = false;
     if (s.script_hold) {
       s.show = 75;
@@ -189,14 +194,18 @@ inline void integrate(Lever& s, float stick_y, int actual, bool afterburner_lit,
     s.dir = dir;
     s.press = classify(s, dir);
     s.confirm = 0;
+    s.frames = 0;
   }
+  ++s.frames;
   bool confirmed = false;
   if (mag >= kActionOn && s.confirm < kConfirm) confirmed = ++s.confirm == kConfirm;
   const float shaped = std::copysign((mag - kDeadzone) / (1.f - kDeadzone), stick_y);
   const float step = (-shaped) * (float(kMilitary) / kSweepFrames);
   switch (s.press) {
     case Press::None:
-    case Press::HoldBurner:
+      break;
+    case Press::DisarmBurner:
+      if (confirmed) s.value = float(kMilitary);
       break;
     case Press::Raise:
       s.value = std::clamp(s.value + step, 0.f, float(kMilitary));
@@ -211,8 +220,10 @@ inline void integrate(Lever& s, float stick_y, int actual, bool afterburner_lit,
       s.value = std::clamp(s.value + step, float(kReverseMin), 0.f);
       break;
     case Press::DropBurner:
-      if (confirmed) s.value = float(kMilitary);
-      break;
+      if (s.frames < kConfirm) break;
+      s.value = float(kMilitary);
+      s.press = Press::Lower;
+      [[fallthrough]];
     case Press::Lower:
       s.value = std::clamp(s.value + step, 0.f, float(kMilitary));
       break;

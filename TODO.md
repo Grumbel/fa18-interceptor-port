@@ -45,8 +45,8 @@ Verified with scripted runs (`--script`):
 - [x] Gamepad map: left stick flies; D-pad and face buttons are direct
       commands; hold RB for look, zoom, views, eject, HUD, rescue pod
       and smoke (S on RB+D-pad left). Menus use a cursor. Throttle stick
-      presses stop at 100% and idle; a fresh press there enters
-      afterburner or reverse, and down from afterburner holds 100%
+      presses stop at 100% and idle; a fresh up press at 100%
+      toggles afterburner, a fresh down press at idle enters reverse
       (README). LB pie menu removed.
 - [x] World database decoded and editable (`--world-dump` / `--world`,
       docs/world_format.md): object maps (hunk 66), section scripts

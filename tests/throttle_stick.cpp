@@ -84,15 +84,26 @@ int main() {
   for (float y : {-0.55f, -0.30f, 0.f, 0.6f, 0.6f, 0.35f, 0.f})
     integrate(s, y, 120, true, true);
   assert(target_of(s) == kAfterburner);
-  // A held down press cancels it and stays at 100% however long it holds.
-  hold(s, 1.f, kConfirm, 120, true);
+  // Release, then up again toggles it off, back to 100%.
+  hold(s, 0.f, 1, 120, true);
+  hold(s, -1.f, kConfirm - 1, 120, true);
+  assert(target_of(s) == kAfterburner);
+  hold(s, -1.f, 1, 120, true);
   assert(target_of(s) == kMilitary);
-  hold(s, 1.f, 60, 120, false);
-  assert(target_of(s) == kMilitary);
-  // Release, then down again: the throttle comes down.
+  hold(s, -1.f, 60, 120, false);
+  assert(target_of(s) == kMilitary);  // holding up does not re-light it
+  // And on again.
   hold(s, 0.f, 1, 120, false);
-  hold(s, 1.f, 3, 120, false);
-  assert(target_of(s) < kMilitary && target_of(s) > 0);
+  hold(s, -1.f, kConfirm, 120, false);
+  assert(target_of(s) == kAfterburner);
+  // A down press leaves afterburner and lowers in the same press.
+  hold(s, 0.f, 1, 120, true);
+  hold(s, 0.4f, kConfirm - 1, 120, true);
+  assert(target_of(s) == kAfterburner);
+  hold(s, 0.4f, 1, 120, true);
+  assert(target_of(s) < kMilitary && target_of(s) > 100);
+  hold(s, 1.f, 120, 120, false);
+  assert(target_of(s) == 0);  // ... and still stops at idle
 
   // A long down press stops at idle and never enters reverse.
   s = {};
@@ -118,19 +129,21 @@ int main() {
   assert(target_of(s) > 0);
 
   // A stick that jumps across centre without a neutral frame starts a
-  // new press: down from afterburner, then straight up, is not re-armed.
+  // new press: down from afterburner, then straight up, re-arms it.
   s = {};
   s.live = true;
   s.value = float(kAfterburner);
   hold(s, 1.f, kConfirm, 120, true);
+  assert(target_of(s) < kMilitary);
+  hold(s, -1.f, 30, 100, false);
+  assert(target_of(s) == kMilitary);  // that up press stops at 100%
+  hold(s, -1.f, 30, 120, false);
   assert(target_of(s) == kMilitary);
-  hold(s, -1.f, kConfirm, 120, false);
-  assert(target_of(s) == kAfterburner);  // fresh up press at 100%
 
-  // A lever that retired with the burner lit picks it up again: a down
-  // press drops the burner, it does not reduce power.
+  // A lever that retired with the burner lit picks it up again: an up
+  // press turns it off.
   s = {};
-  hold(s, 1.f, kConfirm + 10, 120, true);
+  hold(s, -1.f, kConfirm, 120, true);
   assert(target_of(s) == kMilitary);
   // Engine already at idle, lever retired: one held down enters reverse.
   s = {};
