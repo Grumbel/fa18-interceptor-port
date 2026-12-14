@@ -928,13 +928,13 @@ public:
     // from the executable on the ADF.
     auto run_mesh_viewer = [&] { run_mesh_viewer_standalone(bg, w, h); };
 
-    constexpr int MAX_ITEMS = 8;
-    static_assert(8 + 16 + MAX_ITEMS * 12 + 3 + 13 + font6x10::H <= 200,
+    constexpr int MAX_ITEMS = 10;
+    static_assert(8 + 16 + MAX_ITEMS * 12 + 3 + 2 * 13 + font6x10::H <= 200,
                   "debug menu must fit at the original 320x200 resolution");
     auto item_count = [&] {
       switch (page) {
         case Page::Main: return 8;
-        case Page::Graphics: return 8;
+        case Page::Graphics: return new_renderer ? MAX_ITEMS : MAX_ITEMS - 1;
         case Page::Controls: return 3;
         case Page::Extras: return vr_on ? 5 : 3;
       }
@@ -1100,6 +1100,7 @@ public:
           case 6: fps_on = !fps_on; break;
           case 7: set_original_blitter_writes(!machine->original_blitter_writes()); break;
           case 8: set_original_bitplane_scanout(!machine->original_bitplane_scanout()); break;
+          case 9: gls.set_sun_glare(!gls.sun_glare()); break;
         }
       } else if (page == Page::Controls) {
         switch (item) {
@@ -1246,6 +1247,8 @@ public:
                      (machine->original_blitter_writes() ? "on" : "OFF (debug)"),
                    std::string("Amiga bitplanes: ") +
                      (machine->original_bitplane_scanout() ? "visible" : "HIDDEN (debug)")};
+          if (new_renderer)
+            items.push_back(std::string("Sun whiteout: ") + (gls.sun_glare() ? "on" : "off"));
           break;
         case Page::Controls:
           heading = "CONTROLS";
@@ -1321,7 +1324,7 @@ public:
         else
           menu_text(px, py, menu_status, 0xFF60FF60u);
         if (page == Page::Graphics)
-          menu_text(px, 153 * sc,
+          menu_text(px, py + 13 * sc,
                     direct_gl ? "GL output: direct GPU (startup)" :
                                 "GL output: SDL/CPU (startup)",
                     0xFFFFD040u);

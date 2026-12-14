@@ -1555,15 +1555,18 @@ void GlScene::Impl::image(int slot, const float* quad, const float* clip, float 
 }
 
 void GlScene::draw_sun_glare(const Frame& f, const Rect& area) {
+  if (!sun_glare_) return;
   // Use the head's forward axis before either eye's projection. The
   // angular separation from $43306 is independent of zoom and IPD.
   const auto& m = f.camera.rot;
   const double alignment = (-4.0 * m[6] + 7.0 * m[7] - 4.0 * m[8]) / 9.0;
   constexpr double rad = std::numbers::pi / 180.0;
-  if (alignment <= std::cos(12 * rad)) return;
+  // Spread the fade over a wider turn and reserve full white for
+  // looking at the centre, so the limb remains visible for longer.
+  constexpr double outer = 22.0, inner = 1.0;
+  if (alignment <= std::cos(outer * rad)) return;
   const double angle = std::acos(std::min(1.0, alignment)) / rad;
-  // Full white inside the solar limb, easing out to clear at 12 degrees.
-  const double t = std::clamp((12.0 - angle) / (12.0 - 2.6), 0.0, 1.0);
+  const double t = std::clamp((outer - angle) / (outer - inner), 0.0, 1.0);
   const auto alpha = uint32_t(std::lround(255 * t * t * (3 - 2 * t)));
   const uint32_t white = (alpha << 24) | 0xffffffu;
   draw_image(Impl::glare_slot, &white, 1, 1, area, true, true);

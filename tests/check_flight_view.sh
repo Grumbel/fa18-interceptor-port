@@ -61,13 +61,15 @@ echo end >>"$tmp/no-detail"
 # Sample the sun outside the glare cone from two positions, then turn toward it.
 cat >"$tmp/sun" <<'EOF'
 fa18-flight 1
-1 273926156 100000 279254192 -5130 10800 0 17
-2 273526156 300000 279454192 -5130 10800 0 17
+1 273926156 100000 279254192 -6010 10800 0 17
+2 273526156 300000 279454192 -6010 10800 0 17
 3 273526156 300000 279454192 -4090 6000 0 17
 4 273526156 300000 279454192 -4650 10800 0 17
 5 273526156 300000 279454192 -4090 10800 0 17
+6 273526156 300000 279454192 -5010 10800 0 17
+7 273526156 300000 279454192 -5370 10800 0 17
 EOF
-for time in 1 2 3 4 5; do
+for time in 1 2 3 4 5 6 7; do
   "$build/fa18-view" "$tmp/water" "$tmp/sun" "$time" "$tmp/sun$time.ppm" 2>"$tmp/sun$time.log"
 done
 # Move an aircraft across a fixed camera, then remove it for comparison.
@@ -209,13 +211,16 @@ area = solar_area(solar)
 assert 0.006 < area < 0.0066, area
 assert abs(solar_area(view('sun3')) / area - 1) < 0.02
 # Bright centre, darker limb and a halo outside the sphere.
-row = 3 * (470*1280 + 638)
+row = 3 * (606*1280 + 638)
 assert solar[row+1] > solar[row+3*26+1] > solar[row+3*34+1] > sky[1]
 # The entire picture washes out, including corners far from the halo.
-partial = view('sun4')
+# Sample at 16, 11.5 and 7 degrees. The old fade was still clear at 16.
+outer, middle, inner = (view(f'sun{i}') for i in (7, 6, 4))
 for i in (0, 1279, 719*1280, 720*1280-1):
     assert solar[3*i:3*i+3] == sky
-    assert 155 < partial[3*i] < 180
+    assert 95 < outer[3*i] < 115
+    assert 150 < middle[3*i] < 175
+    assert 205 < inner[3*i] < 230
 assert view('sun5') == bytes([255]) * len(solar)
 empty = view('plane4')
 for i, (left, right) in enumerate([(300, 500), (550, 730), (780, 980)], 1):

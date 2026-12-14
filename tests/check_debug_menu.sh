@@ -51,4 +51,13 @@ for step in back fps; do
     grep -q 'menu: GRAPHICS | Back | 3D renderer: .* | Widescreen: off | Render FPS: 120 (OpenGL)' "$tmp/fps.log"
   fi
 done
+# Wrap from Back to the last graphics item and toggle it both ways.
+for state in off on; do
+  nav='down right up enter'
+  if [ "$state" = on ]; then nav="$nav right"; fi
+  FA18_MENU_NAV="$nav" FA18_MENU_TRACE=1 FA18_MENU_SHOT="$tmp/sun.ppm" \
+    "$bin" --renderer new --fast --frames 5 \
+    --script "$repo/tests/data/debug_menu_pages.txt" "$adf" >"$tmp/sun.log" 2>&1
+  grep -q "menu: GRAPHICS .*Sun whiteout: $state" "$tmp/sun.log"
+done
 echo 'PASS: debug-menu pages and navigation labels render through the host'

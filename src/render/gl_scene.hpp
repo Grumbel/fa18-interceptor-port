@@ -57,6 +57,8 @@ class GlScene {
   // 3D view: `area` is what the scene may cover; frame.widen must be
   // area.w / (width of the 4:3 centre).  palette: 16 entries 0x00RRGGBB.
   void draw_scene(const Frame& f, const uint32_t* palette, const Rect& area);
+  bool sun_glare() const { return sun_glare_; }
+  void set_sun_glare(bool enabled) { sun_glare_ = enabled; }
   // Apply after the cockpit and HUD, once per window or eye.
   void draw_sun_glare(const Frame& f, const Rect& area);
   // A picture (top row first), stretched to `dst`.  ARGB as the machine's
@@ -99,6 +101,7 @@ class GlScene {
                    const std::vector<mesh_viewer::Model>& models, bool haze, std::string& err);
   struct Impl;
   std::unique_ptr<Impl> p_;
+  bool sun_glare_ = true;
 };
 
 }  // namespace render

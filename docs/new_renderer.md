@@ -69,9 +69,10 @@ foreground geometry occludes the glow. A flat eye image stretches near
 the edges under perspective projection. The solid angle remains constant
 as the head turns, measured by `tests/check_flight_view.sh`.
 
-Looking within 12 degrees of the sun progressively washes the view out
-to white. The whole picture, including the cockpit and HUD, turns white
-when the forward axis intersects the sun. Both VR eyes use the head
+The view starts to brighten 22 degrees from the sun and reaches full
+white within one degree of its centre, including the cockpit and HUD.
+Use **Graphics > Sun whiteout** in the debug menu to disable the wash
+while keeping the sun and its halo. Both VR eyes use the head
 direction so their brightness matches. Turning away restores the view
 immediately. Debug overlays remain readable.
 
