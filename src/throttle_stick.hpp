@@ -10,6 +10,8 @@
 // taps them never moves the lever itself. This helper owns the lever and
 // tells the engine which way to spool. Holding the stick at the top for a
 // moment asks for afterburner (121), the same second step as F10 twice.
+// Full down stops at idle. Reverse (−32, the '-' key held past the idle
+// latch) starts only on a new full-down after the stick has come back up.
 #pragma once
 
 #include <algorithm>
@@ -21,33 +23,46 @@ namespace throttle {
 
 constexpr int kMilitary = 120;
 constexpr int kAfterburner = 121;
+constexpr int kReverseMin = -32;  // engine byte clamp in the downward spool
 constexpr float kSweepFrames = 30.f;  // full travel at 60 Hz, stick at the stop
 constexpr int kAfterburnerHold = 15;  // extra frames at the top before AB
 constexpr float kDeadzone = 0.18f;
 
 struct Lever {
-  float value = 0.f;       // 0..120, or 121 while afterburner is requested
+  float value = 0.f;       // −32..120, or 121 while afterburner is requested
   bool live = false;       // engine hook is driving the spool mode
   bool stick_held = false; // physical stick is outside the dead zone
   bool script_hold = false;
   int show = 0;            // frames to keep the bar after the stick centres
   int ab_hold = 0;
+  bool idle_hold = false;  // full-down is resting at 0; do not enter reverse
+  bool rev_ready = false;  // that hold was released; the next full-down may
+  bool in_reverse = false;
+  bool prev_full_down = false;
 };
 
 inline bool commanding(const Lever& s) { return s.stick_held || s.script_hold; }
 
 inline int target_of(const Lever& s) {
   if (s.value >= float(kAfterburner) - 0.5f) return kAfterburner;
+  // −1 is the idle marker on the request byte, so reverse starts at −2.
+  if (s.value <= -1.5f) return std::clamp(int(std::lround(s.value)), kReverseMin, -2);
   return std::clamp(int(std::lround(s.value)), 0, kMilitary);
 }
 
 // Spool mode for record+101. `actual` is the signed engine byte.
-// Reverse (below 0) stays on the keyboard's '-' path: holding the stick at
-// idle does not drive the byte more negative, and mode 1 would run away
-// toward military because the engine only stops a downward spool at 0.
+// A negative target keeps mode 2 until the engine byte arrives, including
+// the one frame where mode 2 from 0 only latches the idle flag and stays
+// at 0. A target of 0 with a negative byte spools back up (mode 1).
 inline int mode_bits(int actual, int target) {
   if (target >= kAfterburner && actual >= kMilitary) return 1;
-  if (target <= 0 && actual <= 0) return 0;
+  if (target < 0) {
+    if (actual > target) return 2;
+    if (actual < target) return 1;
+    return 0;
+  }
+  if (actual < 0) return 1;
+  if (target <= 0) return actual == 0 ? 0 : 2;
   const int goal = std::clamp(target, 0, kMilitary);
   if (actual < goal) return 1;
   if (actual > goal) return 2;
@@ -61,6 +76,9 @@ inline int mode_bits(int actual, int target) {
 inline int spool_mode(int actual, int target, int nibble, bool afterburner_lit) {
   if (target >= kAfterburner && actual >= kMilitary)
     return afterburner_lit ? 0 : 1;
+  // The 8-unit coast is the positive follower. Near 0 it would cancel the
+  // step that crosses into reverse, and the step back out of it.
+  if (target < 0 || actual < 0) return mode_bits(actual, target);
   const int mode = mode_bits(actual, target);
   if (mode == 0) return 0;
   const int goal = std::clamp(target, 0, kMilitary);
@@ -70,7 +88,8 @@ inline int spool_mode(int actual, int target, int nibble, bool afterburner_lit) 
 
 inline bool arrived(int actual, int target, bool afterburner_lit) {
   if (target >= kAfterburner) return afterburner_lit && actual >= kMilitary;
-  if (target <= 0) return actual <= 0;
+  if (target < 0) return std::abs(actual - target) <= 2;
+  if (target <= 0) return actual == 0;
   return actual == target;
 }
 
@@ -85,12 +104,19 @@ inline void integrate(Lever& s, float stick_y, int actual, bool afterburner_lit,
     s.script_hold = false;
     s.ab_hold = 0;
     s.show = 0;
+    s.idle_hold = false;
+    s.rev_ready = false;
+    s.in_reverse = false;
+    s.prev_full_down = false;
     return;
   }
   const float mag = std::fabs(stick_y);
   if (mag <= kDeadzone) {
     s.stick_held = false;
     s.ab_hold = 0;
+    if (s.idle_hold) s.rev_ready = true;
+    s.idle_hold = false;
+    s.prev_full_down = false;
     if (s.script_hold) {
       s.show = 75;
     } else if (s.live && !arrived(actual, target_of(s), afterburner_lit)) {
@@ -101,16 +127,52 @@ inline void integrate(Lever& s, float stick_y, int actual, bool afterburner_lit,
     return;
   }
   const float shaped = std::copysign((mag - kDeadzone) / (1.f - kDeadzone), stick_y);
+  const bool full_down = shaped > 0.85f;
+  const bool down_edge = full_down && !s.prev_full_down;
   if (!s.live) {
-    s.value = float(std::clamp(actual, 0, kMilitary));
+    if (actual < 0) {
+      s.value = float(std::clamp(actual, kReverseMin, -2));
+      s.in_reverse = true;
+    } else {
+      s.value = float(std::clamp(actual, 0, kMilitary));
+    }
     s.live = true;
+    s.rev_ready = false;
+    s.idle_hold = false;
   }
   s.stick_held = true;
   s.show = 75;
-  if (s.value > float(kMilitary) && shaped > 0.f) s.value = float(kMilitary);
-  s.value += (-shaped) * (float(kMilitary) / kSweepFrames);
-  s.value = std::clamp(s.value, 0.f, float(kMilitary));
-  if (-shaped > 0.85f && s.value >= float(kMilitary) - 0.5f) {
+  const float step = (-shaped) * (float(kMilitary) / kSweepFrames);
+  if (s.in_reverse) {
+    s.value = std::clamp(s.value + step, float(kReverseMin), float(kMilitary));
+    if (s.value > 0.5f) {
+      s.in_reverse = false;
+      s.rev_ready = false;
+      s.idle_hold = false;
+      s.value = std::min(s.value, float(kMilitary));
+    }
+  } else {
+    if (s.value > float(kMilitary) && shaped > 0.f) s.value = float(kMilitary);
+    s.value = std::clamp(s.value + step, 0.f, float(kMilitary));
+    // Already at idle when the stick arrives at the stop: this press is
+    // the extra one. A sweep that only just reaches 0 stays there.
+    if (down_edge && s.rev_ready && s.value <= 0.5f) {
+      s.in_reverse = true;
+      s.rev_ready = false;
+      s.idle_hold = false;
+      s.value = std::clamp(step, float(kReverseMin), 0.f);
+    } else if (full_down && s.value <= 0.5f) {
+      s.idle_hold = true;
+      s.rev_ready = false;
+      s.value = 0.f;
+    }
+  }
+  if (!full_down) {
+    if (s.idle_hold) s.rev_ready = true;
+    s.idle_hold = false;
+  }
+  s.prev_full_down = full_down;
+  if (!s.in_reverse && -shaped > 0.85f && s.value >= float(kMilitary) - 0.5f) {
     if (++s.ab_hold >= kAfterburnerHold) s.value = float(kAfterburner);
   } else if (s.value < float(kMilitary) - 0.5f) {
     s.ab_hold = 0;
@@ -125,8 +187,8 @@ inline bool bar_visible(const Lever& s, bool in_flight, int game_request, int sp
 }
 
 struct Readout {
-  int request = 0;  // 0..120
-  int actual = 0;   // 0..120
+  int request = 0;  // −32..120
+  int actual = 0;   // −32..120
   bool afterburner = false;
 };
 
@@ -134,9 +196,9 @@ struct Readout {
 // ($5AB68): 0xFF is "come to idle", 121 is F10 / afterburner.
 inline Readout readout(const Lever& s, int game_request, int actual_raw, bool afterburner_lit) {
   Readout r;
-  r.actual = std::clamp(actual_raw, 0, kMilitary);
+  r.actual = std::clamp(actual_raw, kReverseMin, kMilitary);
   r.afterburner = afterburner_lit;
-  r.request = r.actual;
+  r.request = std::max(r.actual, 0);
   if (s.live || s.show > 0) {
     const int t = target_of(s);
     if (t >= kAfterburner) {
@@ -202,8 +264,16 @@ inline void paint_bar(std::vector<uint32_t>& px, int width, int height, int scal
     put(g.x, y, mark);
     put(g.x + g.w - 1, y, mark);
   }
-  const int ay = row_for(r.actual);
+  const int ay = row_for(std::max(r.actual, 0));
   for (int x = g.x - 1; x <= g.x + g.w; ++x) put(x, ay, tick);
+  // Reverse sits under the idle end. The 0..120 track above is unchanged.
+  const int rev = std::max(-std::min(r.request, 0), -std::min(r.actual, 0));
+  if (rev > 0) {
+    const uint32_t down = 0xFF4080FFu;
+    const int rh = std::max(2, int(std::lround(float(rev) / 32.f * 12.f * float(scale))));
+    for (int y = g.y + g.h + 2; y < g.y + g.h + 2 + rh; ++y)
+      for (int x = g.x; x < g.x + g.w; ++x) put(x, y, down);
+  }
 }
 
 }  // namespace throttle

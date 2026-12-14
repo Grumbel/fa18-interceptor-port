@@ -20,6 +20,7 @@
 #include "native/terrain.hpp"
 #include "native/world.hpp"
 #include "original_menu_font.hpp"
+#include "pad_context.hpp"
 #include "savestate_browser.hpp"
 #include "stats_overlay.hpp"
 
@@ -199,6 +200,15 @@ public:
   uint32_t pad_prev_btns = 0;
   int pad_prev_hat = -1;      // RB look: last right-stick direction (-1 none, 8 neutral)
   float pad_throttle_axis = 0;  // right-stick Y, SDL sign: −1 up .. +1 down
+  // Menu cursor. The second half of a confirm is one host frame later,
+  // because one game poll drains every key already in the queue.
+  int menu_cursor = 0;
+  int menu_nav_cool = 0;
+  pad_context::Screen menu_screen = pad_context::Screen::Prompt;
+  int menu_repeat_key = -1;
+  bool menu_repeat_shift = false;
+  int menu_repeat_frame = -1;
+  pad_context::Screen menu_repeat_screen = pad_context::Screen::Prompt;
   FrontendHotkeys debug_hotkeys;
   bool blitter_hotkey_held = false;
   GraphicsToggle graphics_toggle;
@@ -450,7 +460,12 @@ public:
 
   bool hud_wanted() const {
     const bool flight = machine->r8(0x5aa8d) != 0;
-    return stats_on || fps_on || !machine->original_blitter_writes() ||
+    const pad_context::Screen screen = pad_context::classify(pad_snapshot());
+    const bool cursor = pad && (screen == pad_context::Screen::MainMenu ||
+                                screen == pad_context::Screen::Missions ||
+                                screen == pad_context::Screen::FlightLog ||
+                                screen == pad_context::Screen::Aircraft);
+    return stats_on || fps_on || cursor || !machine->original_blitter_writes() ||
            !machine->original_bitplane_scanout() ||
            machine->hidden_scanout_region() != amiga::ScanoutRegion::None ||
            throttle::bar_visible(machine->throttle, flight, int8_t(machine->r8(0x5ab68)),
@@ -500,6 +515,33 @@ public:
     return tbl[hy + 1][hx + 1];
   }
 
+  pad_context::Snapshot pad_snapshot() const {
+    pad_context::Snapshot s;
+    s.game_state = machine->r32(0x2a6d4);
+    s.header = int16_t(machine->r16(0x5aa6a));
+    s.in_flight = machine->r8(0x5aa8d);
+    s.aircraft = machine->r8(0x5aa89);
+    s.arm = machine->r8(0x5aa7f);
+    const uint32_t cfg = machine->r32(0x2d03c);
+    if (cfg >= 0x20000 && cfg < 0x1000000) {
+      for (int i = 0; i < 12; ++i) s.unlock[i] = machine->r8(cfg + 0x12 + uint32_t(i));
+    }
+    return s;
+  }
+
+  void pad_confirm(pad_context::Screen screen, int arm, const pad_context::Item& item) {
+    const pad_context::Confirm c = pad_context::confirm(screen, arm, item);
+    if (c.now_key < 0) return;
+    if (c.now_shift) pad_tap_shifted(c.now_key);
+    else pad_tap(c.now_key);
+    if (c.later_key >= 0) {
+      menu_repeat_key = c.later_key;
+      menu_repeat_shift = c.later_shift;
+      menu_repeat_frame = frame_no + 1;
+      menu_repeat_screen = screen;
+    }
+  }
+
   void poll_gamepad(bool& up, bool& down, bool& left, bool& right, bool& fire) {
     auto btn = [&](SDL_GameControllerButton b) {
       bool down = SDL_GameControllerGetButton(pad, b) != 0;
@@ -534,10 +576,38 @@ public:
     int lt = axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT);
     int rt = axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
 
-    // --- flight stick (digital JOY1DAT). D-pad is systems, not flight.
-    // RB is the shift layer and takes the sticks. ---
+    // Screen decides the map. Flight keeps the original bindings. The
+    // menus draw a cursor and send the line's key; other screens must
+    // not inherit brakes, gear or the hook.
+    const pad_context::Snapshot snap = pad_snapshot();
+    const pad_context::Screen screen = pad_context::classify(snap);
+    if (screen != menu_screen) {
+      menu_screen = screen;
+      menu_cursor = 0;
+      menu_nav_cool = 0;
+    }
+    if (menu_repeat_key >= 0 && frame_no >= menu_repeat_frame) {
+      if (screen == menu_repeat_screen) {
+        if (menu_repeat_shift) pad_tap_shifted(menu_repeat_key);
+        else pad_tap(menu_repeat_key);
+      }
+      menu_repeat_key = -1;
+    }
+
+    // --- edge-triggered buttons ---
+    // 0 A, 1 B, 2 X, 3 Y, 4 Start, 5 Back, 6 LS, 7 RS,
+    // 8 D-up, 9 D-down, 10 D-left, 11 D-right
+    uint32_t now = 0;
+    auto bit = [&](int i, bool v) { if (v) now |= (1u << i); };
+    bit(0, a); bit(1, b); bit(2, x); bit(3, y);
+    bit(4, start); bit(5, back); bit(6, ls); bit(7, rs);
+    bit(8, du); bit(9, dd); bit(10, dl); bit(11, dr);
+    uint32_t pressed = now & ~pad_prev_btns;
+    pad_prev_btns = now;
+
     machine->analog_active = false;
-    if (!rb) {
+    const bool flight = screen == pad_context::Screen::Flight;
+    if (flight && !rb) {
       constexpr int dead = 12000;
       if (machine->analog_enabled) {
         // Remaster: left stick is analog (radial dead zone, rescaled).
@@ -556,46 +626,65 @@ public:
         left |= lx < -dead;
         right |= lx > dead;
       }
+      fire |= a;
     }
-    if (!rb) fire |= a;
 
-    // --- edge-triggered buttons ---
-    // 0 A, 1 B, 2 X, 3 Y, 4 Start, 5 Back, 6 LS, 7 RS,
-    // 8 D-up, 9 D-down, 10 D-left, 11 D-right
-    uint32_t now = 0;
-    auto bit = [&](int i, bool v) { if (v) now |= (1u << i); };
-    bit(0, a); bit(1, b); bit(2, x); bit(3, y);
-    bit(4, start); bit(5, back); bit(6, ls); bit(7, rs);
-    bit(8, du); bit(9, dd); bit(10, dl); bit(11, dr);
-    uint32_t pressed = now & ~pad_prev_btns;
-    pad_prev_btns = now;
+    // Start opens the debug menu. In flight, RB+Start is eject instead.
+    if ((pressed & (1u << 4)) && !(flight && rb)) menu_request = true;
 
-    if (!rb) {
-      if (pressed & (1u << 1)) pad_tap(0x13);        // B = R (radar range)
-      if (pressed & (1u << 2)) pad_tap(0x44);        // X = Return (next weapon)
-      if (pressed & (1u << 3)) pad_tap(0x14);        // Y = T (next target)
-      if (pressed & (1u << 4)) menu_request = true;  // Start = debug menu
-      if (pressed & (1u << 5)) pad_tap(0x37);        // Back = M (map)
-      if (pressed & (1u << 6)) pad_tap(0x33);        // LS click = C (chaff)
-      if (pressed & (1u << 7)) pad_tap(0x23);        // RS click = F (flare)
-      if (pressed & (1u << 8)) pad_tap(0x41);        // D-up = Backspace (brakes)
-      if (pressed & (1u << 9)) pad_tap(0x24);        // D-down = G (gear)
-      if (pressed & (1u << 10)) pad_tap(0x20);       // D-left = A (arrestor hook)
-      if (pressed & (1u << 11)) pad_tap(0x26);       // D-right = J (ECM)
-    } else {
+    if (flight && !rb) {
+      if (pressed & (1u << 1)) pad_tap(0x13);   // B = R (radar range)
+      if (pressed & (1u << 2)) pad_tap(0x44);   // X = Return (next weapon)
+      if (pressed & (1u << 3)) pad_tap(0x14);   // Y = T (next target)
+      if (pressed & (1u << 5)) pad_tap(0x37);   // Back = M (map)
+      if (pressed & (1u << 6)) pad_tap(0x33);   // LS click = C (chaff)
+      if (pressed & (1u << 7)) pad_tap(0x23);   // RS click = F (flare)
+      if (pressed & (1u << 8)) pad_tap(0x41);   // D-up = Backspace (brakes)
+      if (pressed & (1u << 9)) pad_tap(0x24);   // D-down = G (gear)
+      if (pressed & (1u << 10)) pad_tap(0x20);  // D-left = A (arrestor hook)
+      if (pressed & (1u << 11)) pad_tap(0x26);  // D-right = J (ECM)
+    } else if (flight && rb) {
       if (pressed & (1u << 4)) pad_tap_shifted(0x12);  // RB+Start = Shift-E (eject)
       if (pressed & (1u << 6)) pad_tap(0x43);          // RB+LS = keypad Enter (outside)
       if (pressed & (1u << 7)) pad_tap_shifted(0x43);  // RB+RS = Shift-Enter (tower)
       if (pressed & (1u << 8)) pad_tap(0x25);          // RB+D-up = H (HUD)
       if (pressed & (1u << 9)) pad_tap_shifted(0x23);  // RB+D-down = Shift-F (rescue pod)
-      if (pressed & (1u << 10)) pad_tap_shifted(0x21); // RB+D-left = Shift-S (smoke)
+      if (pressed & (1u << 10)) pad_tap(0x21);         // RB+D-left = S (lead smoke)
       // RB+D-right is unassigned.
+    } else if (screen == pad_context::Screen::MainMenu ||
+               screen == pad_context::Screen::Missions ||
+               screen == pad_context::Screen::FlightLog) {
+      pad_context::Item items[8];
+      const int n = pad_context::menu_items(screen, snap.unlock, items, 8);
+      if (n > 0) {
+        if (menu_cursor >= n) menu_cursor = 0;
+        int nav = 0;
+        if (du) nav = -1;
+        else if (dd) nav = 1;
+        else if (ly < -16000) nav = -1;
+        else if (ly > 16000) nav = 1;
+        if (nav != 0 && menu_nav_cool == 0) {
+          menu_cursor = (menu_cursor + nav + n) % n;
+          menu_nav_cool = 12;
+        }
+        if (nav == 0) menu_nav_cool = 0;
+        else if (menu_nav_cool > 0) --menu_nav_cool;
+        if (pressed & (1u << 0)) pad_confirm(screen, snap.arm, items[menu_cursor]);
+      }
+      if (pressed & (1u << 1)) pad_tap(0x45);  // B = Esc
+    } else if (screen == pad_context::Screen::Aircraft) {
+      if (pressed & (1u << 2)) pad_tap(0x01);  // X = 1, F/A-18 Hornet
+      if (pressed & (1u << 0)) pad_tap(0x02);  // A = 2, F-16 Falcon
+    } else {
+      // Title, briefing, debrief: a key continues. Fire does not.
+      if (pressed & (1u << 0)) pad_tap(0x40);  // A = space
+      if (pressed & (1u << 2)) pad_tap(0x44);  // X = Return
     }
 
     // RB + right stick: one keypad view per direction change.
     // Keypad 8,9,6,3,2,1,4,7. A deflection already held as RB goes down
     // does not fire until the direction changes.
-    if (rb) {
+    if (flight && rb) {
       static const int look_keys[8] = {
         0x3E, 0x3F, 0x2F, 0x1F, 0x1E, 0x1D, 0x2D, 0x3D
       };
@@ -608,25 +697,25 @@ public:
 
     // Right-stick Y: requested throttle. Up increases. RB uses this stick
     // to look around, so it does not move the lever.
-    if (!rb) pad_throttle_axis = float(ry) / 32767.f;
+    if (flight && !rb) pad_throttle_axis = float(ry) / 32767.f;
 
     // Rudder: right-stick X, unless RB is using that stick to look,
     // plus the triggers. Opposite inputs cancel.
     constexpr int rdead = 14000;
     int rudder = 0;
-    if (!rb) {
+    if (flight && !rb) {
       if (rx < -rdead) rudder -= 1;
       else if (rx > rdead) rudder += 1;
     }
-    if (lt > 20000) rudder -= 1;
-    if (rt > 20000) rudder += 1;
+    if (flight && lt > 20000) rudder -= 1;
+    if (flight && rt > 20000) rudder += 1;
     pad_set_held(0x38, rudder < 0);  // comma = rudder left
     pad_set_held(0x39, rudder > 0);  // period = rudder right
 
     // RB + left-stick Y: zoom. Up zooms in (]), down zooms out ([).
     constexpr int dead = 16000;
-    pad_set_held(0x1A, rb && ly > dead);   // [
-    pad_set_held(0x1B, rb && ly < -dead);  // ]
+    pad_set_held(0x1A, flight && rb && ly > dead);   // [
+    pad_set_held(0x1B, flight && rb && ly < -dead);  // ]
   }
 
   int tex_w = amiga::FB_W, tex_h = amiga::FB_H;
@@ -2347,7 +2436,13 @@ public:
     const bool bar = throttle::bar_visible(machine->throttle, flight,
                                            int8_t(machine->r8(0x5ab68)),
                                            machine->r8(0x5b4e1));
-    if (lines.empty() && !fps_on && !bar) return;
+    const pad_context::Snapshot snap = pad_snapshot();
+    const pad_context::Screen shown_screen = pad_context::classify(snap);
+    const bool menu = shown_screen == pad_context::Screen::MainMenu ||
+                      shown_screen == pad_context::Screen::Missions ||
+                      shown_screen == pad_context::Screen::FlightLog;
+    const bool aircraft = shown_screen == pad_context::Screen::Aircraft;
+    if (lines.empty() && !fps_on && !bar && !(pad && (menu || aircraft))) return;
     if (!lines.empty() || fps_on) {
       const int lh = font6x10::H, pad = 4;
       size_t cols = 0;
@@ -2373,6 +2468,19 @@ public:
                                            int8_t(machine->r8(0x5b4a7)),
                                            (machine->r16(0x5b47e) & 8) != 0);
       throttle::paint_bar(stats_buf, STATS_W, STATS_H, 3, shown);
+    }
+    if (pad && menu) {
+      pad_context::Item items[8];
+      const int n = pad_context::menu_items(shown_screen, snap.unlock, items, 8);
+      if (n > 0) {
+        if (menu_cursor < 0 || menu_cursor >= n) menu_cursor = 0;
+        pad_context::paint_cursor(stats_buf, STATS_W, STATS_H, items[menu_cursor].row);
+      }
+    } else if (pad && aircraft) {
+      // Message 75 puts both choices in one block from row 32.
+      const int y0 = 40 * STATS_H / 200;
+      draw_text(stats_buf, STATS_W, STATS_H, 8, y0, "X  F/A-18 HORNET", 2, 0xFFFFFFFFu);
+      draw_text(stats_buf, STATS_W, STATS_H, 8, y0 + 28, "A  F-16 FALCON", 2, 0xFFFFFFFFu);
     }
   }
 
@@ -2539,8 +2647,9 @@ void usage() {
           "      F12 grab/release mouse (port 1), F11 fullscreen,\n"
           "      Pause fast-forward.  Game controller (see README):\n"
           "      left stick fly, A fire, X weapon, Y target, B radar,\n"
-          "      D-pad brake/gear/hook/ECM, right stick throttle lever/rudder,\n"
-          "      LT/RT rudder, Back map, Start debug menu, hold RB to shift.\n"
+          "      D-pad brake/gear/hook/ECM, right stick throttle (down again\n"
+          "      for reverse) and rudder, LT/RT rudder, Back map, Start menu,\n"
+          "      hold RB to shift. Menus: cursor, A selects, B is Esc.\n"
           "      Keyboard: cursor fly, F1-F10/=/- throttle, SPACE fire,\n"
           "      RETURN weapon, numpad views (full list in the manual).\n");
 }

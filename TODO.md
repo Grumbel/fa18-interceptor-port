@@ -44,7 +44,8 @@ Verified with scripted runs (`--script`):
 - [x] Load directly from the ADF instead of extracted files (runtime Adf reader in src/amiga/adf.hpp; directory mode kept as fallback)
 - [x] Gamepad map: left stick flies; D-pad and face buttons are direct
       commands; hold RB for look, zoom, views, eject, HUD, rescue pod
-      and smoke (D-pad left)
+      and smoke (S on RB+D-pad left). Menus use a cursor; reverse is a
+      second full-down of the throttle stick after idle
       (README). LB pie menu removed.
 - [x] World database decoded and editable (`--world-dump` / `--world`,
       docs/world_format.md): object maps (hunk 66), section scripts

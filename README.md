@@ -163,15 +163,23 @@ game's Backspace key and ECM is **J** (plain **E** is eject).
 | X / Y / B | Next weapon / next target / radar range |
 | Back / Start | Map / debug menu |
 | LS click / RS click | Chaff / flare |
-| Right stick Y | Throttle (up increases) |
+| Right stick Y | Throttle (up increases). Full down reaches idle; release, then full down again, sweeps into reverse |
 | Right stick X, LT / RT | Rudder |
 | **RB + Start** | Eject |
 | **RB + right stick** | Look around (keypad views) |
 | **RB + left stick Y** | Zoom (up zooms in) |
 | **RB + LS click / RS click** | Outside view / tower view |
 | **RB + D-pad up / down** | HUD / rescue pod |
-| **RB + D-pad left** | Smoke (Shift-S) |
+| **RB + D-pad left** | Smoke (S, lead aircraft) |
 | **RB + D-pad right** | Unassigned |
+
+On the main menu, the selectable-mission list and the flight log the
+pad draws a cursor beside the original lines. The stick or D-pad moves
+it, **A** sends that line's key, and **B** sends Esc (back to the main
+menu from the mission list and the flight log). The Hornet / Falcon
+prompt is **X** for the Hornet and **A** for the Falcon. Title screens
+and briefings take **A** or **X** as "continue". Flight bindings return
+once the aircraft is in the air. **Start** still opens the debug menu.
 
 ### Remaster options and debug menu
 

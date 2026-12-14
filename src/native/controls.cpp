@@ -70,8 +70,9 @@ void install_control_hooks(amiga::Machine& m) {
     wr8(rec + 101, (rd8(rec + 101) & 0xFC) | uint8_t(mode));
     // 0xFF is the idle marker (target 0). 121 is only the afterburner
     // detent: a plain full setting stays 120, so arriving there takes the
-    // military path and does not light the burner.
-    const int shown = target <= 0 ? 0xFF : target;
+    // military path and does not light the burner. Reverse is the signed
+    // byte itself (−2..−32); −1 would be indistinguishable from idle.
+    const int shown = target < 0 ? std::min(target, -2) : target <= 0 ? 0xFF : target;
     wr8(0x5ab68, uint8_t(shown));
   });
 }

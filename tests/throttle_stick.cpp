@@ -23,7 +23,10 @@ int main() {
   assert(mode_bits(100, kAfterburner) == 1);
   assert(mode_bits(120, kAfterburner) == 1);
   assert(mode_bits(0, 0) == 0);
-  assert(mode_bits(-4, 0) == 0);
+  assert(mode_bits(-4, 0) == 1);    // back up from reverse to idle
+  assert(mode_bits(-16, -16) == 0);
+  assert(mode_bits(-8, -16) == 2);  // keep spooling down
+  assert(mode_bits(-24, -16) == 1);
   assert(mode_bits(5, 0) == 2);
 
   assert(spool_mode(80, 96, 6, false) == 1);
@@ -33,11 +36,16 @@ int main() {
   assert(spool_mode(120, kAfterburner, 6, false) == 1);
   assert(spool_mode(120, kAfterburner, 6, true) == 0);
   assert(spool_mode(112, kAfterburner, 6, false) == 0);
+  assert(spool_mode(-4, -16, 6, false) == 2);  // no coast on the way into reverse
+  assert(spool_mode(-4, 0, 6, false) == 1);
 
   assert(!arrived(120, kAfterburner, false));
   assert(arrived(120, kAfterburner, true));
   assert(arrived(0, 0, false));
-  assert(arrived(-4, 0, false));
+  assert(!arrived(-4, 0, false));
+  assert(arrived(-16, -16, false));
+  assert(arrived(-18, -16, false));
+  assert(!arrived(-8, -16, false));
   assert(!arrived(5, 0, false));
   assert(arrived(40, 40, false));
   assert(!arrived(119, 120, false));
@@ -60,6 +68,22 @@ int main() {
   assert(target_of(s) == kMilitary);
   integrate(s, -1.f, 120, false, true);  // 15th frame spent at the top
   assert(target_of(s) == kAfterburner);
+
+  // Full down reaches idle and stays there while held.
+  s = {};
+  for (int i = 0; i < 40; ++i) integrate(s, 1.f, 80, false, true);
+  assert(target_of(s) == 0);
+  assert(!s.in_reverse);
+  // Release, then a new full-down, sweeps into reverse.
+  integrate(s, 0.f, 0, false, true);
+  integrate(s, 1.f, 0, false, true);
+  assert(s.in_reverse);
+  assert(target_of(s) < 0);
+  const int mid = target_of(s);
+  integrate(s, 0.f, mid, false, true);
+  assert(target_of(s) == mid);  // centred stick holds the reverse level
+  for (int i = 0; i < 40; ++i) integrate(s, 1.f, target_of(s), false, true);
+  assert(target_of(s) == kReverseMin);
 
   // Centred stick keeps a scripted command. Leaving flight drops it.
   s.script_hold = true;
