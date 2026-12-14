@@ -170,7 +170,8 @@ game's Backspace key and ECM is **J** (plain **E** is eject).
 | **RB + left stick Y** | Zoom (up zooms in) |
 | **RB + LS click / RS click** | Outside view / tower view |
 | **RB + D-pad up / down** | HUD / rescue pod |
-| **RB + D-pad left / right** | Unassigned |
+| **RB + D-pad left** | Smoke (Shift-S) |
+| **RB + D-pad right** | Unassigned |
 
 ### Remaster options and debug menu
 

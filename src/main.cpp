@@ -588,7 +588,8 @@ public:
       if (pressed & (1u << 7)) pad_tap_shifted(0x43);  // RB+RS = Shift-Enter (tower)
       if (pressed & (1u << 8)) pad_tap(0x25);          // RB+D-up = H (HUD)
       if (pressed & (1u << 9)) pad_tap_shifted(0x23);  // RB+D-down = Shift-F (rescue pod)
-      // RB+D-left and RB+D-right are unassigned.
+      if (pressed & (1u << 10)) pad_tap_shifted(0x21); // RB+D-left = Shift-S (smoke)
+      // RB+D-right is unassigned.
     }
 
     // RB + right stick: one keypad view per direction change.

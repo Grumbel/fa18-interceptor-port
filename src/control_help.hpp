@@ -20,7 +20,7 @@ inline constexpr std::array<std::array<std::string_view, 14>, 2> pages{{
       "Space: fire     Return: weapon",
       "G: gear    A: hook   Backspace: brakes",
       "H: HUD     J: ECM",
-      "C: chaff   F: flares",
+      "C: chaff   F: flares   Shift-S: smoke",
       "M: map     R: radar range",
       "T: next target    [ ]: zoom",
       "Keypad: look around  KP Enter: outside",
@@ -38,7 +38,7 @@ inline constexpr std::array<std::array<std::string_view, 14>, 2> pages{{
       "R-stick: look   L-stick Y: zoom",
       "LS: outside view  RS: tower",
       "D-up: HUD   D-down: rescue pod",
-      "Start: eject",
+      "D-left: smoke   Start: eject",
       "Menu: End mission (Esc)",
       "Menu: Mission select (Shift-Esc)"}},
 }};
