@@ -1092,7 +1092,9 @@ bool Shadow::Impl::run(float alpha, const View& view, Frame& out) {
         // $455ba draws the nose; the HUD's $47f02 its tip (pen 8, moved
         // with the nose). The static panel below the 3D viewport survives
         // both fill passes, so its untouched pixels have no owner.
-        if (panel && (o == 0x455ba || o == nose_tip || (i >= size_t(top * 320) && (o == 0 || o == 0x45368))))
+        if (panel && o == nose_tip)
+          out.overlay_part[i] = OverlayPart::NoseTip;
+        else if (panel && (o == 0x455ba || (i >= size_t(top * 320) && (o == 0 || o == 0x45368))))
           out.overlay_part[i] = OverlayPart::Panel;
         else if ((o == 0x47ec0 || hud_part(o)) && o != hud_frame && o != nose_tip)
           out.overlay_part[i] = OverlayPart::Hud;

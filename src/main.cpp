@@ -1827,7 +1827,8 @@ public:
   // Cockpit, HUD and messages as the game drew them, with the palette of
   // each screen row (the panel has its own colours); false if there is none.
   // With `split` the HUD's symbols go to new_hud instead (Frame::overlay_part).
-  bool new_make_overlay(const uint32_t* rows, bool split = false) {
+  // `vr` drops the painted nose tip: the headset shows the 3D airframe.
+  bool new_make_overlay(const uint32_t* rows, bool split = false, bool vr = false) {
     if (!rows || new_frame.overlay_index.size() != size_t(amiga::FB_W) * amiga::FB_H) return false;
     if (new_frame.overlay_part.size() != new_frame.overlay_index.size()) return false;
     const auto& sun = new_frame.seat_sun;
@@ -1837,14 +1838,15 @@ public:
     for (int y = 0; y < amiga::FB_H; ++y)
       for (int x = 0; x < amiga::FB_W; ++x) {
         const size_t i = size_t(y) * amiga::FB_W + size_t(x);
-        const uint32_t c = new_frame.overlay_mask[i]
+        const auto part = new_frame.overlay_part[i];
+        const uint32_t c = new_frame.overlay_mask[i] && !(vr && part == render::OverlayPart::NoseTip)
                                ? 0xFF000000u | (rows[size_t(y) * 32 + (new_frame.overlay_index[i] & 31)] & 0xFFFFFFu)
                                : 0u;
-        if (split && new_frame.overlay_part[i] == render::OverlayPart::Hud) {
+        if (split && part == render::OverlayPart::Hud) {
           new_hud[i] = c;
           new_overlay[i] = 0u;
         } else {
-          new_overlay[i] = cockpit_lighting && new_frame.overlay_part[i] == render::OverlayPart::Panel
+          new_overlay[i] = cockpit_lighting && (part == render::OverlayPart::Panel || part == render::OverlayPart::NoseTip)
                              ? light.shade(c, x, y, new_frame.view_rows) : c;
         }
       }
@@ -1885,7 +1887,7 @@ public:
         size = 1.f;
         // the cockpit at its distance, the HUD's symbols at infinity
         const bool split = vr_cockpit_distance > 0.f;
-        screen = new_make_overlay(rows, split);
+        screen = new_make_overlay(rows, split, true);
         if (screen) {
           gls.set_image(1, new_overlay.data(), amiga::FB_W, amiga::FB_H, true);
           hud = !new_hud.empty();

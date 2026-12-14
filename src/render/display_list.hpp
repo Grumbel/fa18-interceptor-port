@@ -93,7 +93,9 @@ struct MovingObject {
   uint32_t animation = 0;
 };
 
-enum class OverlayPart : uint8_t { Other, Hud, Panel };
+// NoseTip: the HUD's copy of the nose's tip ($47f02), panel artwork on
+// the desktop; the headset has the 3D airframe instead.
+enum class OverlayPart : uint8_t { Other, Hud, Panel, NoseTip };
 
 struct Frame {
   int player_model = 0;
