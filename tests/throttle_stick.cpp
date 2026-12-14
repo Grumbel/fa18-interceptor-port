@@ -69,6 +69,36 @@ int main() {
   integrate(s, -1.f, 120, false, true);  // 15th frame spent at the top
   assert(target_of(s) == kAfterburner);
 
+  // One stick-down leaves afterburner and holds military power, including
+  // a sweep that crosses centre and stays down. The next down reduces.
+  for (int i = 0; i < 20; ++i) integrate(s, 1.f, 120, true, true);
+  assert(target_of(s) == kMilitary);
+  integrate(s, 0.f, 120, false, true);
+  assert(target_of(s) == kMilitary);
+  integrate(s, 1.f, 120, false, true);
+  assert(target_of(s) < kMilitary && target_of(s) > 0);
+
+  // The same split when the axis is sampled on the way through centre.
+  s.value = float(kAfterburner);
+  s.ab_drop = false;
+  s.ab_saw_down = false;
+  integrate(s, -0.4f, 120, true, true);
+  assert(target_of(s) == kMilitary);
+  integrate(s, 0.f, 120, false, true);
+  integrate(s, 0.4f, 120, false, true);
+  integrate(s, 1.f, 120, false, true);
+  assert(target_of(s) == kMilitary);
+  integrate(s, -0.4f, 120, false, true);
+  const int military = target_of(s);
+  integrate(s, 1.f, 120, false, true);
+  assert(target_of(s) < military);
+
+  // Full up arms afterburner again after another hold at the top.
+  for (int i = 0; i < kAfterburnerHold - 1; ++i) integrate(s, -1.f, 120, false, true);
+  assert(target_of(s) == kMilitary);
+  integrate(s, -1.f, 120, false, true);
+  assert(target_of(s) == kAfterburner);
+
   // Full down reaches idle and stays there while held.
   s = {};
   for (int i = 0; i < 40; ++i) integrate(s, 1.f, 80, false, true);

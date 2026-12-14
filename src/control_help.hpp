@@ -33,7 +33,7 @@ inline constexpr std::array<std::array<std::string_view, 14>, 2> pages{{
       "A fire  X weapon  Y target  B radar",
       "Back: map    Start: debug menu",
       "LS: chaff   RS: flare",
-      "R-stick throttle/rudder; down again reverse",
+      "R-stick thr/rudder; down AB, then power",
       "Hold RB for the shifted layer:",
       "R-stick: look   L-stick Y: zoom",
       "LS: outside view  RS: tower",

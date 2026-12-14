@@ -2647,8 +2647,9 @@ void usage() {
           "      F12 grab/release mouse (port 1), F11 fullscreen,\n"
           "      Pause fast-forward.  Game controller (see README):\n"
           "      left stick fly, A fire, X weapon, Y target, B radar,\n"
-          "      D-pad brake/gear/hook/ECM, right stick throttle (down again\n"
-          "      for reverse) and rudder, LT/RT rudder, Back map, Start menu,\n"
+          "      D-pad brake/gear/hook/ECM, right stick throttle (one down\n"
+          "      leaves afterburner, the next changes power; down again at\n"
+          "      idle for reverse) and rudder, LT/RT rudder, Back map, Start menu,\n"
           "      hold RB to shift. Menus: cursor, A selects, B is Esc.\n"
           "      Keyboard: cursor fly, F1-F10/=/- throttle, SPACE fire,\n"
           "      RETURN weapon, numpad views (full list in the manual).\n");

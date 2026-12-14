@@ -10,8 +10,10 @@
 // taps them never moves the lever itself. This helper owns the lever and
 // tells the engine which way to spool. Holding the stick at the top for a
 // moment asks for afterburner (121), the same second step as F10 twice.
-// Full down stops at idle. Reverse (−32, the '-' key held past the idle
-// latch) starts only on a new full-down after the stick has come back up.
+// The first stick-down leaves military power and holds it until that press
+// ends; the next stick-down changes the throttle. Full down stops at idle.
+// Reverse (−32, the '-' key held past the idle latch) starts only on a new
+// full-down after the stick has come back up.
 #pragma once
 
 #include <algorithm>
@@ -35,6 +37,8 @@ struct Lever {
   bool script_hold = false;
   int show = 0;            // frames to keep the bar after the stick centres
   int ab_hold = 0;
+  bool ab_drop = false;     // this press cancelled afterburner; hold military
+  bool ab_saw_down = false; // that press has moved downward
   bool idle_hold = false;  // full-down is resting at 0; do not enter reverse
   bool rev_ready = false;  // that hold was released; the next full-down may
   bool in_reverse = false;
@@ -103,6 +107,8 @@ inline void integrate(Lever& s, float stick_y, int actual, bool afterburner_lit,
     s.stick_held = false;
     s.script_hold = false;
     s.ab_hold = 0;
+    s.ab_drop = false;
+    s.ab_saw_down = false;
     s.show = 0;
     s.idle_hold = false;
     s.rev_ready = false;
@@ -114,6 +120,13 @@ inline void integrate(Lever& s, float stick_y, int actual, bool afterburner_lit,
   if (mag <= kDeadzone) {
     s.stick_held = false;
     s.ab_hold = 0;
+    // A downward sweep crosses the dead zone on its way off the detent.
+    // That pass is still the disengage. Only a return to centre after the
+    // stick has actually gone down ends the press.
+    if (s.ab_saw_down) {
+      s.ab_drop = false;
+      s.ab_saw_down = false;
+    }
     if (s.idle_hold) s.rev_ready = true;
     s.idle_hold = false;
     s.prev_full_down = false;
@@ -152,19 +165,35 @@ inline void integrate(Lever& s, float stick_y, int actual, bool afterburner_lit,
       s.value = std::min(s.value, float(kMilitary));
     }
   } else {
-    if (s.value > float(kMilitary) && shaped > 0.f) s.value = float(kMilitary);
-    s.value = std::clamp(s.value + step, 0.f, float(kMilitary));
-    // Already at idle when the stick arrives at the stop: this press is
-    // the extra one. A sweep that only just reaches 0 stays there.
-    if (down_edge && s.rev_ready && s.value <= 0.5f) {
-      s.in_reverse = true;
-      s.rev_ready = false;
-      s.idle_hold = false;
-      s.value = std::clamp(step, float(kReverseMin), 0.f);
-    } else if (full_down && s.value <= 0.5f) {
-      s.idle_hold = true;
-      s.rev_ready = false;
-      s.value = 0.f;
+    const bool full_up = -shaped > 0.85f;
+    if (!full_up && s.value > float(kMilitary)) {
+      // Leaving the detent only cancels afterburner. The rest of this
+      // press, including a sweep that continues downward, stays at 120.
+      s.value = float(kMilitary);
+      s.ab_hold = 0;
+      s.ab_drop = true;
+      s.ab_saw_down = shaped > 0.f;
+    }
+    if (s.ab_drop && shaped > 0.f) {
+      s.ab_saw_down = true;
+    } else {
+      if (s.ab_drop && s.ab_saw_down && shaped <= 0.f) {
+        s.ab_drop = false;
+        s.ab_saw_down = false;
+      }
+      s.value = std::clamp(s.value + step, 0.f, float(kMilitary));
+      // Already at idle when the stick arrives at the stop: this press is
+      // the extra one. A sweep that only just reaches 0 stays there.
+      if (down_edge && s.rev_ready && s.value <= 0.5f) {
+        s.in_reverse = true;
+        s.rev_ready = false;
+        s.idle_hold = false;
+        s.value = std::clamp(step, float(kReverseMin), 0.f);
+      } else if (full_down && s.value <= 0.5f) {
+        s.idle_hold = true;
+        s.rev_ready = false;
+        s.value = 0.f;
+      }
     }
   }
   if (!full_down) {
@@ -173,7 +202,11 @@ inline void integrate(Lever& s, float stick_y, int actual, bool afterburner_lit,
   }
   s.prev_full_down = full_down;
   if (!s.in_reverse && -shaped > 0.85f && s.value >= float(kMilitary) - 0.5f) {
-    if (++s.ab_hold >= kAfterburnerHold) s.value = float(kAfterburner);
+    if (++s.ab_hold >= kAfterburnerHold) {
+      s.value = float(kAfterburner);
+      s.ab_drop = false;
+      s.ab_saw_down = false;
+    }
   } else if (s.value < float(kMilitary) - 0.5f) {
     s.ab_hold = 0;
   }
