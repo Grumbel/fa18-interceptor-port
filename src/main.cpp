@@ -1225,10 +1225,12 @@ public:
           case 0: if (dir <= 0) back_page(); break;
           case 1: machine->analog_enabled = !machine->analog_enabled; break;
           case 2: if (dir >= 0) help_open = true; break;
-          case 3: {  // game speed: 100 / 75 / 50 / 25 %, cycling
-            const int steps = (machine->game_speed + 12) / 25;  // 1..4
-            const int next = ((std::clamp(steps, 1, 4) - 1 + (dir < 0 ? 3 : 1)) % 4) + 1;
-            machine->game_speed = next * 25;
+          case 3: {  // game speed in % of real time, cycling
+            static constexpr int steps[] = {25, 50, 75, 100, 150, 200};
+            constexpr int n = int(std::size(steps));
+            int i = 0;
+            while (i + 1 < n && steps[i] < machine->game_speed) ++i;
+            machine->game_speed = steps[(i + (dir < 0 ? n - 1 : 1)) % n];
             break;
           }
         }
@@ -1380,7 +1382,9 @@ public:
           heading = "CONTROLS";
           items = {"Back", std::string("Analog stick: ") +
                              (machine->analog_enabled ? "on" : "off"), "Controller help >",
-                   "Game speed: " + std::to_string(machine->game_speed) + "%"};
+                   "Game speed: " + std::to_string(machine->game_speed) + "%" +
+                       (machine->game_speed == 100 ? " (real time)"
+                        : machine->game_speed >= 200 ? " (15 fps)" : "")};
           break;
         case Page::Extras:
           heading = "EXTRAS";
@@ -2355,8 +2359,8 @@ public:
       } else if (e.cmd == "scanout-region" && !e.args.empty()) {
         if (const auto region = amiga::parse_scanout_region(e.args[0]))
           set_hidden_scanout_region(*region);
-      } else if (e.cmd == "gamespeed" && !e.args.empty()) {  // gamespeed 25..100
-        machine->game_speed = std::clamp(std::atoi(e.args[0].c_str()), 1, 100);
+      } else if (e.cmd == "gamespeed" && !e.args.empty()) {  // gamespeed 1..200
+        machine->game_speed = std::clamp(std::atoi(e.args[0].c_str()), 1, 200);
       } else if (e.cmd == "textpace") {  // textpace on | textpace off
         machine->text_pace = !e.args.empty() && e.args[0] == "on";
       } else if (e.cmd == "fast") {  // fast on | fast off (timing tests)
@@ -2612,8 +2616,9 @@ void usage() {
           "  --speed X        CPU speed multiplier (default 4: smooth 15 fps;\n"
           "                   1 = stock A500 speed, 6-8 fps in flight)\n"
           "  --analog         remaster: analog flight stick (left stick)\n"
-          "  --game-speed N   game speed in percent of the 15 fps cap (default 100;\n"
-          "                   ~50 is a stock A500 in flight)\n"
+          "  --game-speed N   game speed in percent of real time, 1-200 (100 = 7.2 fps\n"
+          "                   in flight, default; 200 = the game's own 15 fps cap,\n"
+          "                   the default for --script replays)\n"
           "  --text-pace      remaster: menu texts and flight messages at stock A500 pace\n"
           "  --protection     keep the original codewheel check\n"
           "  --grab           grab mouse at startup (F12 toggles)\n"
@@ -2727,7 +2732,7 @@ int main(int argc, char** argv) {
   double speed = 4.0;  // game caps itself at 15 fps; 1.0 = stock A500
   bool verbose = false, trace = false, fast = false, protection = false, analog = false;
   bool full_detail = false, stats = false, fps = false, text_pace = false, widescreen = false;
-  int game_speed = 100;
+  int game_speed = 0;  // 0: 100 (real time), or 200 for --script replays
   bool disable_amiga_blitter = false;
   bool disable_amiga_scanout = false;
   amiga::ScanoutRegion hidden_scanout_region = amiga::ScanoutRegion::None;
@@ -2774,7 +2779,7 @@ int main(int argc, char** argv) {
     }
     else if (a == "--text-pace") text_pace = true;
     else if (a == "--game-speed" && i + 1 < argc)
-      game_speed = std::clamp(std::atoi(argv[++i]), 1, 100);
+      game_speed = std::clamp(std::atoi(argv[++i]), 1, 200);
     else if (a == "--stats") stats = true;
     else if (a == "--fps") fps = true;
     else if (a == "--hires" && i + 1 < argc) {
@@ -2964,7 +2969,11 @@ int main(int argc, char** argv) {
   machine.analog_enabled = analog;
   machine.full_detail = full_detail;
   machine.text_pace = text_pace;
-  machine.game_speed = game_speed;
+  // Scripted replays keep the 15 fps cap their frame timings were written
+  // for (and the native gate needs, since --native off ignores the cap).
+  machine.game_speed = game_speed       ? game_speed
+                       : script_path.empty() ? 100
+                                             : amiga::Machine::kGameSpeedUncapped;
   machine.set_original_blitter_writes(!disable_amiga_blitter);
   machine.set_original_bitplane_scanout(!disable_amiga_scanout);
   machine.set_hidden_scanout_region(hidden_scanout_region);

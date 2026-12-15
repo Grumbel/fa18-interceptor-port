@@ -1532,18 +1532,19 @@ static bool text_step_due() {
   return true;
 }
 // --game-speed: after the original 15 fps limiter, wait until one frame
-// period scaled by 100/game_speed has passed since the previous frame.  The
+// period, 1 / (7.2 fps * game_speed / 100), has passed since the previous
+// frame (100% = real time, see Machine::kRealTimeFps).  The
 // deadline advances by whole periods so short stalls are caught up, but
 // never more than one period behind.
 static void pace_game_speed() {
   static uint64_t deadline = 0;
   amiga::Machine& m = mach();
   const int speed = m.game_speed;
-  if (speed <= 0 || speed >= 100) {
+  if (speed <= 0 || speed >= amiga::Machine::kGameSpeedUncapped) {
     deadline = 0;
     return;
   }
-  const uint64_t period = 1000000ull * 100 / (15ull * uint64_t(speed));
+  const uint64_t period = uint64_t(1e8 / (amiga::Machine::kRealTimeFps * speed));
   const uint64_t now = m.micros();
   if (deadline == 0 || now > deadline + period || deadline > now + 2 * period)
     deadline = now;
@@ -1649,7 +1650,7 @@ static void game_frame() {
     sub_46b4e();
     sub_3fd48();
     sub_3987e();
-    if (mach().game_speed < 100) pace_game_speed();
+    if (mach().game_speed < amiga::Machine::kGameSpeedUncapped) pace_game_speed();
     if ((frame & 7) == 7) sub_399f6();
     if ((frame & 15) == 4) os::FreeSprite(0);
     if ((frame & 31) == 8) sub_4418a();

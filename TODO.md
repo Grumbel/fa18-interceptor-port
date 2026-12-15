@@ -37,12 +37,12 @@ Verified with scripted runs (`--script`):
       motion remain to validate; framebuffer readback/compositing is still a
       bottleneck. The HUD is still 2D/original cadence and a capture interval
       of latency remains. See docs/gl_renderer.md and gl_renderer_roadmap.md.
-- [x] Game speed (`--game-speed 100|75|50|25`, debug menu Controls):
-      caps the in-flight frame rate below 15 fps (docs/frame_timing.md)
-- [ ] Game speed, more elaborate fixes: derive the speed automatically
-      (e.g. aim for A500-like ground speed in MPH per real second), or a
-      frame-rate independent simulation (rewrite of the per-frame
-      integration in physics/AI, no reference to check against)
+- [x] Game speed (`--game-speed N`, debug menu Controls): percent of real
+      time, 100 = 7.2 fps derived from position change per frame vs. knots;
+      default; 200 = 15 fps cap, default for --script (docs/frame_timing.md)
+- [ ] Game speed, more elaborate fix: a frame-rate independent simulation
+      (rewrite of the per-frame integration in physics/AI, no reference to
+      check against)
 - [x] Text pacing (`--text-pace`): menu texts and flight messages at stock
       A500 pace (docs/frame_timing.md)
 - [x] Framebuffer origin at the game's display window ($2A81, was $2C81:

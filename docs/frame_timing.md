@@ -78,31 +78,63 @@ Remaster option, off by default (debug menu "Text pacing", script
 
 ## Game speed (`--game-speed`)
 
-Remaster option, default 100 (debug menu Controls > Game speed cycles
-100/75/50/25 %, script `gamespeed N`).  The port always reaches the 15 fps
-cap, while a stock A500 runs 5–12 fps in flight; since every simulation
-step is per frame, the port plays the game faster than the original did.
-With `game_speed` < 100, `game_frame` (flow.cpp) waits after the original
-limiter `$3987e` until 1/15 s × 100/game_speed has passed since the
-previous frame (a running deadline, so short stalls are caught up, but at
-most one period).  50 % gives 7.5 fps, about the stock A500 pace.  The
-wait is emulated time (`idle_until`), like the original busy wait, so
-audio and vblanks keep running; the wall-clock timers above stay real
-time, as on the A500.  The `--renderer new` interpolation keeps the
-picture smooth at the lower simulation rate.  Native game frame only
-(`--native off` ignores it).  Measured in the cockpit_dynamic replay:
-14.94 / 7.58 / 3.75 game frames/s at 100 / 50 / 25 %.
+Remaster option in **percent of real time**: 100 % = 7.2 game frames/s in
+flight (debug menu Controls > Game speed cycles 25/50/75/100/150/200 %,
+script `gamespeed N`, `--game-speed N` for 1–200).  The default is 100 %
+for interactive play; `--script` replays default to 200 %, so their
+frame timings and the native gate stay as written (`--native off` would
+not apply the cap).  200 % adds no cap: the game's own 15 fps limiter,
+really ≈208 % of real time.
+With `game_speed` < 200, `game_frame` (flow.cpp, `pace_game_speed`) waits
+after the original limiter `$3987e` until 1 / (7.2 fps × game_speed/100)
+has passed since the previous frame (a running deadline, so short stalls
+are caught up, but at most one period).  The wait is emulated time
+(`idle_until`), like the original busy wait, so audio and vblanks keep
+running; the wall-clock timers above stay real time, as on the A500.  The
+`--renderer new` interpolation keeps the picture smooth at the lower
+simulation rate.  Native game frame only (`--native off` ignores it);
+menus are paced separately (`--text-pace`).  Measured in the
+cockpit_dynamic replay: 15.15 / 7.29 / 3.60 game frames/s at 200 / 100 /
+50 %.
+
+### World units and the real-time frame rate
+
+- **Position** (object record +20/+24/+28, x / altitude / z, 32-bit):
+  1 unit = 5/1024 ft ≈ 1.49 mm (672 per metre, `render::kUnitsPerMetre`),
+  the same on all three axes.  The scale is the game's own: the HUD
+  read-out at `$47080` prints `ALT:` as `((+24 >> 10) * 5)` with the unit
+  label `FT` (`asr.l #7; asr.l #3; ×5`), so the altimeter counts 5 ft per
+  1024 units.  (The same routine prints `HDG:` as `(+104 >> 3) / 10`, i.e.
+  28800 units per turn, and `SPD:` at `$470f2` as `|+110| / 12` with the
+  label `KT`.)  Horizontal: frame-to-frame deltas of +20/+28
+  equal those of the camera eye `$5ad5a`/`$5ad62` (sector × 2^22 +
+  offset), and `-$5ad5e` is +24 plus a constant eye height, so the
+  horizontal and vertical scales agree.
+- **Airspeed** (record +110, word): 12 × the knots on the airspeed
+  indicator (`$470f2`; `--stats` divides by 12).
+- **Integration**: every game frame the position advances by the velocity
+  vector +62/+66/+70 (|Δpos| / |velocity| = 1.0001), and |velocity| ≈ 4 ×
+  (+110) (median 3.99; the vector is built from rotated, truncated
+  components).  So one frame covers 4 × 12 = 48 units per knot =
+  0.234375 ft per knot.
+- **Real time**: 1 kt = 1.68781 ft/s, so the game's distances match the
+  displayed airspeed at 1.68781 / 0.234375 = **7.2013 frames/s**
+  (`Machine::kRealTimeFps`).  A least-squares fit of distance per frame
+  against airspeed gives 7.22 fps in the airborne mission6_1 replay (960
+  frame pairs, every 100 kt band from 0 to 1000 kt within 7.1–7.6) and
+  7.22 fps in the free1 ground roll (560 pairs).  The 15 fps cap therefore
+  runs the game at ≈2.08× real time; the stock A500's 6–8 fps in flight
+  was roughly real time.  (Reading the gauge as mph instead of knots
+  would give 6.26 fps, ≈42 % of the cap.)
 
 The JOTD WHDLoad slave (docs/whdload/F-18InterceptorHD.s, "speed
 regulation fix" by paraj, off with Custom3) is a fixed cap of the same
 kind: patched in at PL offset `$08286`, it waits for at least 4 vblanks
-per in-flight frame (12.5 fps on PAL, ≈83 % here) and in text screens
-for one vblank every 5th pass.  So on fast Amigas the game also runs
-faster than on a stock A500; the port's 100 % (15 fps) corresponds to
-the game's own NTSC cap.
+per in-flight frame (12.5 fps on PAL, ≈174 % of real time) and in text
+screens for one vblank every 5th pass.  So on fast Amigas the game also
+runs faster than on a stock A500.
 
-Not done: choosing the speed automatically (e.g. matching the A500's
-ground speed per real second), or a dt-based simulation (see below).
+Not done: a dt-based simulation (see below).
 
 ## Higher frame rates
 
